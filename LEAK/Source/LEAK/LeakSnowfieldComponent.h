@@ -14,10 +14,10 @@ class ULeakSnowfieldComponent : public USceneComponent
 	GENERATED_BODY()
 
 public:
-	ULeakSnowfieldComponent();
 	bool HasGround() const;
 	void SetRunSeed(int32 Seed) { ForestSeed = Seed; PreviousBounds = FIntRect(0, 0, 0, 0); }
-	const TCHAR* NextMapName() const;
+	FString MapName() const;
+	FString NextMapName() const;
 	bool SwitchMap();
 	FVector MoveAroundTrees(FVector Start, FVector Delta, double BodyRadius, bool bSteer) const;
 	void UpdateView(const APlayerController& Controller, const FVector& PlayerPosition);

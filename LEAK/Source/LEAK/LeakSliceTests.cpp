@@ -27,20 +27,21 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLeakCombatTimingTest, "LEAK.Slice.CombatTiming
 bool FLeakCombatTimingTest::RunTest(const FString& Parameters)
 {
 	ULeakCombatComponent* Combat = NewObject<ULeakCombatComponent>();
-	TestFalse(TEXT("Skill waits for 60 combat seconds"), Combat->StartCast(59.99, FVector::RightVector));
-	TestTrue(TEXT("Full skill can be cast"), Combat->StartCast(60., FVector::RightVector));
-	TestFalse(TEXT("Cannot change aim during a cast"), Combat->StartCast(61., FVector::ForwardVector));
+	TestTrue(TEXT("Skill is ready at the start of a run"), Combat->StartCast(0., FVector::RightVector));
+	TestFalse(TEXT("Cannot change aim during a cast"), Combat->StartCast(1., FVector::ForwardVector));
 	TestEqual(TEXT("Aim remains locked"), Combat->CastDirection, FVector::RightVector);
 	TArray<int32> Waves;
 	for (int32 Frame = 0; Frame <= 360; ++Frame)
 	{
 		int32 Rays = 0;
-		if (Combat->TakeFireWave(60. + Frame / 60., Rays)) Waves.Add(Rays);
+		if (Combat->TakeFireWave(Frame / 60., Rays)) Waves.Add(Rays);
 	}
 	const TArray<int32> Expected = {3, 3, 3, 5, 5, 5, 5};
 	TestTrue(TEXT("Seven waves with the overload spread"), Waves == Expected);
 	TestFalse(TEXT("Sword available after six seconds"), Combat->IsCasting());
-	TestEqual(TEXT("Recharge starts at cast end"), Combat->SkillReadyAt, 126.);
+	TestEqual(TEXT("Recharge starts at cast end"), Combat->SkillReadyAt, 66.);
+	TestFalse(TEXT("Cannot cast before cooldown ends"), Combat->StartCast(65.99, FVector::ForwardVector));
+	TestTrue(TEXT("Can cast again when cooldown ends"), Combat->StartCast(66., FVector::ForwardVector));
 
 	Combat->Experience = 11;
 	Combat->ApplyUpgrade(ELeakUpgrade::Heater);
@@ -65,6 +66,22 @@ bool FLeakCombatTimingTest::RunTest(const FString& Parameters)
 	for (int32 Frame = 541; Frame <= 700; ++Frame)
 		Combat->AdvanceHeater(Frame * Step, Step, FVector::ZeroVector, FVector::ZeroVector);
 	TestTrue(TEXT("Stationary player leaves no new embers"), Combat->Embers.IsEmpty());
+
+	auto* SkillCombat = NewObject<ULeakCombatComponent>();
+	SkillCombat->Experience = 500;
+	TestTrue(TEXT("Fresh combat casts at start"), SkillCombat->StartCast(0., FVector::RightVector));
+	int32 DummyRays = 0;
+	while (SkillCombat->IsCasting()) SkillCombat->TakeFireWave(6., DummyRays);
+	TestTrue(TEXT("FowlPate applies cleanly"), SkillCombat->ApplyUpgrade(ELeakUpgrade::FowlPate, 26.));
+	TestTrue(TEXT("FowlPate boosts skill charge rate"), FMath::IsNearlyEqual(SkillCombat->SkillChargeRate(), 1.35, 0.001));
+	TestTrue(TEXT("FowlPate reduces device cooldowns"), FMath::IsNearlyEqual(SkillCombat->DeviceCooldownScale(), 0.92, 0.001));
+	TestTrue(TEXT("FowlPate rescales remaining skill cooldown"), FMath::IsNearlyEqual(SkillCombat->SkillReadyAt, 26. + 40. / 1.35, 0.001));
+	TestTrue(TEXT("GaulishCoin applies cleanly"), SkillCombat->ApplyUpgrade(ELeakUpgrade::GaulishCoin, 26.));
+	TestTrue(TEXT("GaulishCoin grants instant skill charge"), FMath::IsNearlyEqual(SkillCombat->SkillReadyAt, 26. + 19. / 1.35, 0.001));
+	SkillCombat->OnRecordCollected(26.);
+	TestTrue(TEXT("Collected record shortens skill cooldown"), FMath::IsNearlyEqual(SkillCombat->SkillReadyAt, 26. + 18.4 / 1.35, 0.001));
+	TestTrue(TEXT("Next cast uses accelerated recharge"), SkillCombat->StartCast(100., FVector::ForwardVector));
+	TestTrue(TEXT("Accelerated recharge ends early"), FMath::IsNearlyEqual(SkillCombat->SkillReadyAt, 106. + 60. / 1.35, 0.001));
 	return true;
 }
 
@@ -75,6 +92,7 @@ bool FLeakLoadoutTest::RunTest(const FString& Parameters)
 {
 	using Choice = ELeakUpgrade;
 	auto* Combat = NewObject<ULeakCombatComponent>();
+	TestEqual(TEXT("Slice has six slots per item group"), Combat->Loadout.Slots(), 6);
 	TestFalse(TEXT("Cards require enough records"), Combat->ApplyUpgrade(Choice::LivingArmor));
 	Combat->Experience = 500;
 	Combat->ApplyUpgrade(Choice::LivingArmor);
@@ -93,7 +111,9 @@ bool FLeakLoadoutTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Recover after thirty combat seconds"), Combat->Barrier, 15.f);
 
 	Combat->ApplyUpgrade(Choice::RiotGear);
-	TestFalse(TEXT("Fourth relic cannot enter a full loadout"), Combat->ApplyUpgrade(Choice::Blade));
+	TestTrue(TEXT("Fourth relic fits alongside starting equipment"), Combat->ApplyUpgrade(Choice::Blade));
+	for (int32 Rank = 0; Rank < 3; ++Rank) Combat->ApplyUpgrade(Choice::CloudTotem);
+	TestEqual(TEXT("Upgraded totem occupies one of five held relic slots"), Combat->Loadout.HeldRelics().Num(), 5);
 	TestFalse(TEXT("Recipe alone cannot evolve a device"), Combat->Loadout.CanTake(Choice::PulseDetonation));
 	for (int32 Rank = 1; Rank < 4; ++Rank) Combat->ApplyUpgrade(Choice::Heater);
 	FRandomStream Random(42);
@@ -105,9 +125,12 @@ bool FLeakLoadoutTest::RunTest(const FString& Parameters)
 
 	for (int32 Rank = 1; Rank < 4; ++Rank) Combat->ApplyUpgrade(Choice::Sword);
 	for (int32 Rank = 0; Rank < 3; ++Rank) Combat->ApplyUpgrade(Choice::Ballista);
+	TestTrue(TEXT("Sixth relic fills the last relic slot"), Combat->ApplyUpgrade(Choice::FowlPate));
+	TestFalse(TEXT("Full relic slots block a seventh relic"), Combat->Loadout.CanTake(Choice::GaulishCoin));
 	const TArray<Choice> LastCard = {Choice::Ballista};
 	TestTrue(TEXT("Only the remaining legal card is dealt"), Combat->Loadout.Draw(false, Random) == LastCard);
 	Combat->ApplyUpgrade(Choice::Ballista);
+	Combat->ApplyUpgrade(Choice::PiercingVolley);
 	TestFalse(TEXT("Maxed loadout exhausts supply"), Combat->Loadout.HasUpgrades());
 
 	FLeakLoadout Physical;
@@ -117,7 +140,7 @@ bool FLeakLoadoutTest::RunTest(const FString& Parameters)
 	Physical.Take(Choice::PiercingVolley);
 	TestEqual(TEXT("Volley replaces ordinary bolt damage"), Physical.Ballista().Damage, 52.f);
 	FLeakLoadout Collector;
-	Collector.Initialize(1, false, 35);
+	Collector.Initialize(1, {}, 35);
 	TestEqual(TEXT("Default record pickup radius"), Collector.ExperiencePickupRadius(), 150.);
 	for (int32 Rank = 1; Rank <= 3; ++Rank)
 	{
@@ -194,6 +217,7 @@ bool FLeakFullRunTest::RunTest(const FString& Parameters)
 	Mode->OptionsString = TEXT("?Run=Full?Seed=4247");
 	Mode->Tick(0.f);
 	auto& Combat = *Pawn->Combat;
+	TestEqual(TEXT("Full run has six slots per item group"), Combat.Loadout.Slots(), 6);
 	TestEqual(TEXT("Eight minute clock"), Mode->Duration(), 480.);
 	TestFalse(TEXT("Starts without the altar"), Combat.Loadout.Has(ELeakUpgrade::Heater));
 	Mode->Elapsed = 20.;

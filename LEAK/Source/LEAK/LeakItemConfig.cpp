@@ -15,11 +15,11 @@ const FLeakItemArt& ULeakItemConfig::Item(ELeakUpgrade Id) const
 
 int32 ULeakItemConfig::MaxRank(const FLeakPoolEntry& Entry) const
 {
-	switch (Entry.Id)
+	switch (Item(Entry.Id).Effect)
 	{
-	case ELeakUpgrade::Sword: return SwordRanks.Num();
-	case ELeakUpgrade::Heater: return AltarRanks.Num();
-	case ELeakUpgrade::Ballista: return BoltRanks.Num();
+	case ELeakItemEffect::Sword: return SwordRanks.Num();
+	case ELeakItemEffect::Altar: return AltarRanks.Num();
+	case ELeakItemEffect::Ballista: return BoltRanks.Num();
 	default: return Entry.MaxRank;
 	}
 }

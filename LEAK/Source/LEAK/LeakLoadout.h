@@ -10,7 +10,10 @@ struct FLeakHeldItem
 
 struct FLeakLoadout
 {
-	void Initialize(int32 Slots, bool bStartsWithAltar, int32 DamageBonusPercent);
+	FLeakLoadout();
+	void Initialize(int32 Slots, TConstArrayView<ELeakUpgrade> StartingItems, int32 DamageBonusPercent);
+	int32 EffectRank(ELeakItemEffect Effect) const { return Effect < ELeakItemEffect::Count ? EffectRanks[int32(Effect)] : 0; }
+	bool HasEffect(ELeakItemEffect Effect) const { return EffectRank(Effect) > 0; }
 	int32 RelicBonusPercent = ULeakItemConfig::Get().SliceDamageBonusPercent;
 	int32 Rank(ELeakUpgrade Item) const { return Ranks.FindRef(Item); }
 	bool Has(ELeakUpgrade Item) const { return Ranks.Contains(Item); }
@@ -32,6 +35,8 @@ struct FLeakLoadout
 	FString Summary() const;
 
 private:
-	int32 SlotLimit = 3;
-	TMap<ELeakUpgrade, int32> Ranks{{ELeakUpgrade::Sword, 1}, {ELeakUpgrade::Heater, 1}};
+	int32 SlotLimit = 0;
+	TMap<ELeakUpgrade, int32> Ranks;
+	int32 EffectRanks[int32(ELeakItemEffect::Count)]{};
+	void AddRank(ELeakUpgrade Id);
 };

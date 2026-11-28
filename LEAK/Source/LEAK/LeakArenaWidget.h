@@ -2,9 +2,11 @@
 
 #include "Blueprint/UserWidget.h"
 #include "Components/Button.h"
+#include "Styling/SlateBrush.h"
 #include "LeakArenaWidget.generated.h"
 
 class ALeakArenaMode;
+class ULeakArenaWidget;
 class UBorder;
 class UImage;
 class ULeakCombatComponent;
@@ -29,6 +31,20 @@ private:
 };
 
 UCLASS()
+class ULeakChoiceButton : public UButton
+{
+	GENERATED_BODY()
+
+public:
+	void Configure(ULeakArenaWidget* Widget, int32 Index);
+
+private:
+	UFUNCTION() void Choose();
+	UPROPERTY() TObjectPtr<ULeakArenaWidget> Arena;
+	int32 ChoiceIndex = INDEX_NONE;
+};
+
+UCLASS()
 class ULeakArenaWidget : public UUserWidget
 {
 	GENERATED_BODY()
@@ -42,9 +58,7 @@ protected:
 		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override;
 
 private:
-	UFUNCTION() void First();
-	UFUNCTION() void Second();
-	UFUNCTION() void Third();
+	friend class ULeakChoiceButton;
 	UFUNCTION() void SwitchMap();
 	void Select(int32 Index);
 	void FillInventory(UVerticalBox* Box, const FLeakLoadout& Loadout);
@@ -70,6 +84,7 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> ExperienceValue;
 	UPROPERTY() TObjectPtr<UTextBlock> SkillStatus;
 	UPROPERTY() TObjectPtr<UImage> SkillIcon;
+	UPROPERTY() FSlateBrush SkillReadyMarker;
 	UPROPERTY() TObjectPtr<UBorder> InventoryPanel;
 	UPROPERTY() TObjectPtr<UVerticalBox> HudInventory;
 	UPROPERTY() TObjectPtr<UVerticalBox> ResultInventory;

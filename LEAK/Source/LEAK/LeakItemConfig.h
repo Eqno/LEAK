@@ -15,6 +15,12 @@ enum class ELeakUpgrade : uint8
 	HandOfThunder, MedicineStick, HandOfReturn, KingsCrown, KingsLance, KingsArmor
 };
 
+UENUM()
+enum class ELeakItemEffect : uint8
+{
+	None, Sword, Altar, Ballista, PhysicalBonus, ArtsBonus, Barrier, ContactArmor, Detonation, Volley, Recovery, PickupRadius, SkillCharge, RecordSkillCharge, Count
+};
+
 USTRUCT()
 struct FLeakItemArt
 {
@@ -23,6 +29,9 @@ struct FLeakItemArt
 	UPROPERTY() ELeakUpgrade Id = ELeakUpgrade::Sword;
 	UPROPERTY() FString Name;
 	UPROPERTY() FString Icon;
+	UPROPERTY() ELeakItemEffect Effect = ELeakItemEffect::None;
+	UPROPERTY() FString CardTitle;
+	UPROPERTY() FString Description;
 };
 
 USTRUCT()
@@ -43,6 +52,9 @@ struct FLeakRecipe
 	UPROPERTY() ELeakUpgrade Upgrade = ELeakUpgrade::PulseDetonation;
 	UPROPERTY() ELeakUpgrade Device = ELeakUpgrade::Heater;
 	UPROPERTY() ELeakUpgrade Relic = ELeakUpgrade::RiotGear;
+	// Zero device rank means the last configured level. A zero relic rank makes the relic optional.
+	UPROPERTY() int32 DeviceRank = 0;
+	UPROPERTY() int32 RelicRank = 1;
 };
 
 USTRUCT()
@@ -93,6 +105,7 @@ struct FLeakSkillConfig
 
 	UPROPERTY() FString Name;
 	UPROPERTY() FString Icon;
+	UPROPERTY() double InitialCooldown = 0.;
 	UPROPERTY() int32 ChargeSeconds = 0;
 	UPROPERTY() double Duration = 0.;
 	UPROPERTY() double RayAngle = 0.;
@@ -111,6 +124,15 @@ public:
 	static const ULeakItemConfig& Get();
 	const FLeakItemArt& Item(ELeakUpgrade Id) const;
 	int32 MaxRank(const FLeakPoolEntry& Entry) const;
+	int32 OfferLimit() const { return FMath::Clamp(ChoicesPerOffer, 1, FMath::Max(1, Items.Num())); }
+	UPROPERTY(Config) int32 ChoicesPerOffer;
+	UPROPERTY(Config) ELeakUpgrade ChestFallback;
+	UPROPERTY(Config) int32 EvolutionWaitLevels;
+	UPROPERTY(Config) FString DeviceHint;
+	UPROPERTY(Config) FString RelicHint;
+	UPROPERTY(Config) FString EmberHint;
+	UPROPERTY(Config) FString UnlimitedPierce;
+	UPROPERTY(Config) FString LimitedPierce;
 
 	UPROPERTY(Config) TArray<FLeakItemArt> Items;
 	UPROPERTY(Config) TArray<FLeakPoolEntry> Equipment;
@@ -146,6 +168,10 @@ public:
 	UPROPERTY(Config) float MinimumContactDamage;
 	UPROPERTY(Config) double BasePickupRadius;
 	UPROPERTY(Config) double PickupRadiusPerRank;
+	UPROPERTY(Config) double SkillChargeBonus;
+	UPROPERTY(Config) double DeviceCooldownReduction;
+	UPROPERTY(Config) int32 InstantSkillChargePercent;
+	UPROPERTY(Config) double RecordSkillCharge;
 	UPROPERTY(Config) float RecoveryHealth;
 	UPROPERTY(Config) int32 SliceDamageBonusPercent;
 	UPROPERTY(Config) int32 FullDamageBonusPercent;

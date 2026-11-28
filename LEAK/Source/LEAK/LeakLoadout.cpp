@@ -1,8 +1,15 @@
 #include "LeakLoadout.h"
+#include "LeakRunRules.h"
+#include "LeakHudConfig.h"
 
 namespace
 {
 using Item = ELeakUpgrade;
+FString RankedName(const FString& Name, int32 Rank)
+{
+	return FString::Format(*ULeakHudConfig::Get().RankedItem, FStringFormatNamedArguments{{TEXT("name"), Name}, {TEXT("level"), Rank}});
+}
+
 int32 CountHeld(const FLeakLoadout& Loadout, const TArray<FLeakPoolEntry>& Items)
 {
 	int32 Count = 0;
@@ -12,28 +19,44 @@ int32 CountHeld(const FLeakLoadout& Loadout, const TArray<FLeakPoolEntry>& Items
 }
 }
 
-void FLeakLoadout::Initialize(int32 Slots, bool bStartsWithAltar, int32 DamageBonusPercent)
+FLeakLoadout::FLeakLoadout()
+{
+	const auto& Rules = LeakRunRules(false);
+	Initialize(Rules.Slots, Rules.StartingItems, ULeakItemConfig::Get().SliceDamageBonusPercent);
+}
+
+void FLeakLoadout::AddRank(ELeakUpgrade Id)
+{
+	const int32 RankNow = ++Ranks.FindOrAdd(Id);
+	const ELeakItemEffect Effect = ULeakItemConfig::Get().Item(Id).Effect;
+	if (Effect == ELeakItemEffect::None || Effect == ELeakItemEffect::Count) return;
+	int32& EffectLevel = EffectRanks[int32(Effect)];
+	EffectLevel = FMath::Max(EffectLevel, RankNow);
+}
+
+void FLeakLoadout::Initialize(int32 Slots, TConstArrayView<ELeakUpgrade> StartingItems, int32 DamageBonusPercent)
 {
 	SlotLimit = Slots;
 	RelicBonusPercent = DamageBonusPercent;
 	Ranks.Reset();
-	Ranks.Add(Item::Sword, 1);
-	if (bStartsWithAltar) Ranks.Add(Item::Heater, 1);
+	FMemory::Memzero(EffectRanks);
+	for (ELeakUpgrade Id : StartingItems)
+		if (CanTake(Id)) AddRank(Id);
 }
 
-const FLeakSwordStats& FLeakLoadout::Sword() const { return ULeakItemConfig::Get().SwordRanks[Rank(Item::Sword) - 1]; }
-const FLeakAltarStats& FLeakLoadout::Altar() const { return ULeakItemConfig::Get().AltarRanks[Rank(Item::Heater) - 1]; }
+const FLeakSwordStats& FLeakLoadout::Sword() const { return ULeakItemConfig::Get().SwordRanks[EffectRank(ELeakItemEffect::Sword) - 1]; }
+const FLeakAltarStats& FLeakLoadout::Altar() const { return ULeakItemConfig::Get().AltarRanks[EffectRank(ELeakItemEffect::Altar) - 1]; }
 
 double FLeakLoadout::ExperiencePickupRadius() const
 {
 	const auto& Config = ULeakItemConfig::Get();
-	return Config.BasePickupRadius + Config.PickupRadiusPerRank * Rank(Item::CloudTotem);
+	return Config.BasePickupRadius + Config.PickupRadiusPerRank * EffectRank(ELeakItemEffect::PickupRadius);
 }
 
 const FLeakBoltStats& FLeakLoadout::Ballista() const
 {
 	const auto& Config = ULeakItemConfig::Get();
-	return Has(Item::PiercingVolley) ? Config.Volley : Config.BoltRanks[Rank(Item::Ballista) - 1];
+	return HasEffect(ELeakItemEffect::Volley) ? Config.Volley : Config.BoltRanks[EffectRank(ELeakItemEffect::Ballista) - 1];
 }
 
 bool FLeakLoadout::CanTake(ELeakUpgrade Choice) const
@@ -43,7 +66,7 @@ bool FLeakLoadout::CanTake(ELeakUpgrade Choice) const
 	{
 		if (Choice != Recipe.Upgrade) continue;
 		const auto* Device = Config.Equipment.FindByPredicate([&](const FLeakPoolEntry& Entry) { return Entry.Id == Recipe.Device; });
-		return Device && !Has(Choice) && Rank(Recipe.Device) == Config.MaxRank(*Device) && Has(Recipe.Relic);
+		if (Device && Has(Recipe.Device) && !Has(Choice) && Rank(Recipe.Device) >= (Recipe.DeviceRank > 0 ? Recipe.DeviceRank : Config.MaxRank(*Device)) && Rank(Recipe.Relic) >= Recipe.RelicRank) return true;
 	}
 	for (const FLeakPoolEntry& Info : Config.Equipment)
 		if (Choice == Info.Id && Info.Weight > 0 && Config.MaxRank(Info) > 0)
@@ -57,7 +80,7 @@ bool FLeakLoadout::CanTake(ELeakUpgrade Choice) const
 bool FLeakLoadout::Take(ELeakUpgrade Choice)
 {
 	if (!CanTake(Choice)) return false;
-	++Ranks.FindOrAdd(Choice);
+	AddRank(Choice);
 	return true;
 }
 
@@ -76,7 +99,7 @@ TArray<ELeakUpgrade> FLeakLoadout::Evolutions() const
 	const auto& Config = ULeakItemConfig::Get();
 	TArray<ELeakUpgrade> Offers;
 	for (const FLeakRecipe& Recipe : Config.Recipes)
-		if (CanTake(Recipe.Upgrade)) Offers.Add(Recipe.Upgrade);
+		if (CanTake(Recipe.Upgrade)) Offers.AddUnique(Recipe.Upgrade);
 	return Offers;
 }
 
@@ -84,10 +107,19 @@ TArray<ELeakUpgrade> FLeakLoadout::DrawChest(FRandomStream& Random) const
 {
 	const auto& Config = ULeakItemConfig::Get();
 	TArray<ELeakUpgrade> Eligible = Evolutions();
-	if (!Eligible.IsEmpty()) return Eligible;
+	if (!Eligible.IsEmpty())
+	{
+		Eligible.SetNum(FMath::Min(Eligible.Num(), ULeakItemConfig::Get().OfferLimit()));
+		return Eligible;
+	}
 	for (const FLeakPoolEntry& Info : Config.Equipment)
 		if (Has(Info.Id) && CanTake(Info.Id)) Eligible.Add(Info.Id);
-	if (Eligible.IsEmpty()) return {Item::Recovery};
+	if (Eligible.IsEmpty())
+	{
+		if (Config.Item(Config.ChestFallback).Effect == ELeakItemEffect::Recovery || CanTake(Config.ChestFallback))
+			Eligible.Add(Config.ChestFallback);
+		return Eligible;
+	}
 	return {Eligible[Random.RandRange(0, Eligible.Num() - 1)]};
 }
 
@@ -95,11 +127,15 @@ TArray<ELeakUpgrade> FLeakLoadout::Draw(bool bIncludeEvolutions, FRandomStream& 
 {
 	const auto& Config = ULeakItemConfig::Get();
 	TArray<ELeakUpgrade> Offers;
-	if (bIncludeEvolutions) Offers = Evolutions();
+	if (bIncludeEvolutions)
+	{
+		Offers = Evolutions();
+		Offers.SetNum(FMath::Min(Offers.Num(), Config.OfferLimit()));
+	}
 	TArray<FLeakPoolEntry> Pool;
 	for (const FLeakPoolEntry& Info : Config.Equipment) if (CanTake(Info.Id)) Pool.Add(Info);
 	for (const FLeakPoolEntry& Info : Config.Relics) if (CanTake(Info.Id)) Pool.Add(Info);
-	while (Offers.Num() < 3 && !Pool.IsEmpty())
+	while (Offers.Num() < Config.OfferLimit() && !Pool.IsEmpty())
 	{
 		int32 Total = 0;
 		for (const FLeakPoolEntry& Info : Pool) Total += Info.Weight;
@@ -119,68 +155,98 @@ TArray<ELeakUpgrade> FLeakLoadout::Draw(bool bIncludeEvolutions, FRandomStream& 
 FString FLeakLoadout::Describe(ELeakUpgrade Choice) const
 {
 	const auto& Config = ULeakItemConfig::Get();
-	const FString& Name = Config.Item(Choice).Name;
-	if (Choice == Item::Recovery)
-		return FString::Printf(TEXT("%s　回复 %g 点生命"), *Name, Config.RecoveryHealth);
-
-	FString RecipeHint;
+	const auto& ItemDef = Config.Item(Choice);
+	FStringFormatNamedArguments Args;
+	Args.Add(TEXT("name"), ItemDef.Name);
+	Args.Add(TEXT("level"), Rank(Choice) + 1);
+	Args.Add(TEXT("recipe"), FString());
 	for (const FLeakRecipe& Recipe : Config.Recipes)
 	{
-		if (Recipe.Device == Choice)
-			RecipeHint = FString::Printf(TEXT("进阶需要%s"), *Config.Item(Recipe.Relic).Name);
-		if (Recipe.Relic == Choice)
-			RecipeHint = FString::Printf(TEXT("%s进阶配方"), *Config.Item(Recipe.Device).Name);
+		if (Choice != Recipe.Device && Choice != Recipe.Relic) continue;
+		Args.Add(TEXT("device"), Config.Item(Recipe.Device).Name);
+		Args.Add(TEXT("relic"), Config.Item(Recipe.Relic).Name);
+		if (Choice == Recipe.Device && Recipe.RelicRank > 0)
+			Args.Add(TEXT("recipe"), FString::Format(*Config.DeviceHint, Args));
+		if (Choice == Recipe.Relic && Recipe.RelicRank > 0)
+			Args.Add(TEXT("recipe"), FString::Format(*Config.RelicHint, Args));
 	}
 
+	auto Number = [&](const TCHAR* Key, double Value)
+	{
+		Args.Add(Key, FString::Printf(TEXT("%g"), Value));
+	};
 	const int32 Next = Rank(Choice);
-	FString Stats;
-	switch (Choice)
+	switch (ItemDef.Effect)
 	{
-	case Item::LivingArmor:
-		Stats = FString::Printf(TEXT("获得 %g 点屏障，每连续 %g 秒未受击回复 %g 点"), Config.MaxBarrier, Config.BarrierInterval, Config.BarrierRegen);
-		break;
-	case Item::SteamArmor:
-		Stats = FString::Printf(TEXT("接触伤害 -%g，受击无敌延长至 %g 秒"), Config.ContactReduction, Config.ArmoredInvulnerability);
-		break;
-	case Item::Blade:
-	case Item::RiotGear:
-		Stats = FString::Printf(TEXT("%s伤害 +%d%% · %s"), Choice == Item::Blade ? TEXT("物理") : TEXT("法术"), RelicBonusPercent, *RecipeHint);
-		break;
-	case Item::CloudTotem:
-		return FString::Printf(TEXT("藏品　%s Lv.%d\n作战记录拾取半径 %g → %g 米"), *Name, Next + 1,
-			ExperiencePickupRadius() / 100., (ExperiencePickupRadius() + Config.PickupRadiusPerRank) / 100.);
-	case Item::PulseDetonation:
-		return FString::Printf(TEXT("进阶　%s\n脉冲波引爆活性源石，对周围 %g 米造成 %g 点法术伤害并减速"),
-			*Name, Config.DetonationRadius / 100., Config.DetonationDamage);
-	case Item::PiercingVolley:
+	case ELeakItemEffect::Sword:
 	{
-		const FString Pierce = Config.Volley.Pierce == MAX_int32 ? TEXT("贯穿整条弹道") : FString::Printf(TEXT("贯穿 %d 名"), Config.Volley.Pierce);
-		return FString::Printf(TEXT("进阶　%s\n齐射 %d 支弩矢，每支 %g 点物理伤害，%s"), *Name, 2 * Config.VolleySidePairs + 1, Config.Volley.Damage, *Pierce);
-	}
-	case Item::Sword:
-	{
-		const auto& S = Config.SwordRanks[Next];
-		Stats = FString::Printf(TEXT("%g 物理伤害 · %.2f 秒 · %g 米 / %g°"), S.Damage, S.Cooldown, S.Reach / 100., S.HalfAngle * 2.);
+		const auto& Stats = Config.SwordRanks[Next];
+		Number(TEXT("damage"), Stats.Damage);
+		Number(TEXT("range"), Stats.Reach / 100.);
+		Number(TEXT("angle"), Stats.HalfAngle * 2.);
+		Number(TEXT("cooldown"), Stats.Cooldown);
 		break;
 	}
-	case Item::Heater:
+	case ELeakItemEffect::Altar:
 	{
-		const auto& S = Config.AltarRanks[Next];
-		Stats = FString::Printf(TEXT("%g 法术伤害 · %g 秒 · 半径 %g 米"), S.Damage, S.Cooldown, S.Radius / 100.);
-		if (Next + 1 == Config.EmberUnlockRank) Stats += TEXT(" · 移动留下活性源石");
+		const auto& Stats = Config.AltarRanks[Next];
+		Number(TEXT("damage"), Stats.Damage);
+		Number(TEXT("range"), Stats.Radius / 100.);
+		Number(TEXT("cooldown"), Stats.Cooldown);
+		Args.Add(TEXT("ember"), Next + 1 == Config.EmberUnlockRank ? Config.EmberHint : FString());
 		break;
 	}
-	case Item::Ballista:
+	case ELeakItemEffect::Ballista:
 	{
-		const auto& S = Config.BoltRanks[Next];
-		Stats = FString::Printf(TEXT("%g 物理伤害 · %g 秒 · %g 米 · 贯穿 %d 名"), S.Damage, S.Cooldown, S.Range / 100., S.Pierce);
+		const auto& Stats = Config.BoltRanks[Next];
+		Number(TEXT("damage"), Stats.Damage);
+		Number(TEXT("range"), Stats.Range / 100.);
+		Number(TEXT("cooldown"), Stats.Cooldown);
+		Number(TEXT("pierce"), Stats.Pierce);
 		break;
 	}
-	default: return Name;
+	case ELeakItemEffect::PhysicalBonus:
+	case ELeakItemEffect::ArtsBonus:
+		Number(TEXT("bonus"), RelicBonusPercent);
+		break;
+	case ELeakItemEffect::Barrier:
+		Number(TEXT("barrier"), Config.MaxBarrier);
+		Number(TEXT("interval"), Config.BarrierInterval);
+		Number(TEXT("regen"), Config.BarrierRegen);
+		break;
+	case ELeakItemEffect::ContactArmor:
+		Number(TEXT("reduction"), Config.ContactReduction);
+		Number(TEXT("invulnerability"), Config.ArmoredInvulnerability);
+		break;
+	case ELeakItemEffect::Detonation:
+		Number(TEXT("damage"), Config.DetonationDamage);
+		Number(TEXT("radius"), Config.DetonationRadius / 100.);
+		break;
+	case ELeakItemEffect::Volley:
+		Number(TEXT("damage"), Config.Volley.Damage);
+		Number(TEXT("rays"), 2 * Config.VolleySidePairs + 1);
+		Number(TEXT("pierce"), Config.Volley.Pierce);
+		Args.Add(TEXT("penetration"), Config.Volley.Pierce == MAX_int32 ? Config.UnlimitedPierce : FString::Format(*Config.LimitedPierce, Args));
+		break;
+	case ELeakItemEffect::PickupRadius:
+		Number(TEXT("current"), ExperiencePickupRadius() / 100.);
+		Number(TEXT("next"), (Config.BasePickupRadius + Config.PickupRadiusPerRank * FMath::Max(Next + 1, EffectRank(ItemDef.Effect))) / 100.);
+		break;
+	case ELeakItemEffect::SkillCharge:
+		Number(TEXT("charge"), FMath::RoundToInt(Config.SkillChargeBonus * 100.));
+		Number(TEXT("cooldown"), FMath::RoundToInt(Config.DeviceCooldownReduction * 100.));
+		break;
+	case ELeakItemEffect::RecordSkillCharge:
+		Number(TEXT("instant"), Config.InstantSkillChargePercent);
+		Number(TEXT("charge"), Config.RecordSkillCharge);
+		break;
+	case ELeakItemEffect::Recovery:
+		Number(TEXT("heal"), Config.RecoveryHealth);
+		break;
+	default: break;
 	}
-	if (Config.Equipment.ContainsByPredicate([Choice](const FLeakPoolEntry& Entry) { return Entry.Id == Choice; }))
-		return FString::Printf(TEXT("%s Lv.%d　%s\n%s"), *Name, Next + 1, *RecipeHint, *Stats);
-	return FString::Printf(TEXT("藏品　%s\n%s"), *Name, *Stats);
+	const FString Title = ItemDef.CardTitle.IsEmpty() ? ItemDef.Name : FString::Format(*ItemDef.CardTitle, Args);
+	return ItemDef.Description.IsEmpty() ? Title : Title + TEXT("\n") + FString::Format(*ItemDef.Description, Args);
 }
 
 const FString& FLeakLoadout::IconAsset(ELeakUpgrade Choice)
@@ -203,7 +269,7 @@ TArray<FLeakHeldItem> FLeakLoadout::HeldEquipment() const
 		Item Display = Entry.Id;
 		for (const FLeakRecipe& Recipe : Config.Recipes)
 			if (Recipe.Device == Entry.Id && Has(Recipe.Upgrade)) Display = Recipe.Upgrade;
-		Weapons.Add({Display, FString::Printf(TEXT("%s Lv.%d"), *Config.Item(Display).Name, Rank(Entry.Id))});
+		Weapons.Add({Display, RankedName(Config.Item(Display).Name, Rank(Entry.Id))});
 	}
 	return Weapons;
 }
@@ -216,7 +282,7 @@ TArray<FLeakHeldItem> FLeakLoadout::HeldRelics() const
 	{
 		if (!Has(Entry.Id)) continue;
 		const FString& Name = Config.Item(Entry.Id).Name;
-		Collectibles.Add({Entry.Id, Entry.MaxRank == 1 ? Name : FString::Printf(TEXT("%s Lv.%d"), *Name, Rank(Entry.Id))});
+		Collectibles.Add({Entry.Id, Config.MaxRank(Entry) == 1 ? Name : RankedName(Name, Rank(Entry.Id))});
 	}
 	return Collectibles;
 }
@@ -226,6 +292,12 @@ FString FLeakLoadout::Summary() const
 	const auto Weapons = HeldEquipment();
 	const auto Collectibles = HeldRelics();
 	auto Label = [](const FLeakHeldItem& Entry) -> const FString& { return Entry.Label; };
-	return FString::Printf(TEXT("装备 %d/%d　%s\n藏品 %d/%d　%s"), Weapons.Num(), SlotLimit, *FString::JoinBy(Weapons, TEXT("　"), Label),
-		Collectibles.Num(), SlotLimit, Collectibles.IsEmpty() ? TEXT("无") : *FString::JoinBy(Collectibles, TEXT("　"), Label));
+	const auto& Hud = ULeakHudConfig::Get();
+	auto Group = [&](const FString& Name, const TArray<FLeakHeldItem>& Items)
+	{
+		const FString Count = FString::Format(*Hud.InventoryCount, FStringFormatNamedArguments{
+			{TEXT("group"), Name}, {TEXT("count"), Items.Num()}, {TEXT("slots"), SlotLimit}});
+		return Count + TEXT("　") + (Items.IsEmpty() ? Hud.EmptyInventory : FString::JoinBy(Items, TEXT("　"), Label));
+	};
+	return Group(Hud.EquipmentLabel, Weapons) + TEXT("\n") + Group(Hud.RelicsLabel, Collectibles);
 }

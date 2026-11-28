@@ -5,6 +5,7 @@
 #include "GameFramework/Pawn.h"
 #include "LeakCombatComponent.h"
 #include "LeakRunRules.h"
+#include "LeakArenaConfig.h"
 #include "Mass/EntityHandle.h"
 #include "MassEntityQuery.h"
 #include "LeakArenaMode.generated.h"
@@ -14,7 +15,6 @@ class USpineAtlasAsset;
 class USpineSkeletonDataAsset;
 class UStaticMesh;
 class UStaticMeshComponent;
-class ULineBatchComponent;
 class UProceduralMeshComponent;
 class UMaterialInterface;
 class ULeakArenaWidget;
@@ -22,7 +22,6 @@ class USpineSkeletonAnimationComponent;
 class USpineSkeletonRendererComponent;
 
 enum class ELeakRunState : uint8 { SelectMode, Combat, Supply, Chest, Victory, Defeat };
-enum class ELeakEnemy : uint8 { Slug, Hound, Defender };
 
 USTRUCT()
 struct FLeakSlugFragment : public FMassFragment
@@ -30,7 +29,7 @@ struct FLeakSlugFragment : public FMassFragment
 	GENERATED_BODY()
 
 	FVector Position = FVector::ZeroVector;
-	float Health = 24.f;
+	float Health = 0.f;
 	ELeakEnemy Kind = ELeakEnemy::Slug;
 	double SlowUntil = 0.;
 	int32 LastHeatWave = INDEX_NONE;
@@ -50,6 +49,7 @@ public:
 	void InterpolateMovement(double Alpha);
 	void PlaySlash(const FVector& Direction);
 	void PlayCastAnimation(double Duration);
+	FVector SkillMarkerLocation() const;
 	void AddContactShadow(UStaticMesh* Plane, UMaterialInterface* Material);
 	void UpdateHurtTint(double Now);
 	void SetRunAnimationState(ELeakRunState State);
@@ -82,9 +82,11 @@ struct FLeakFireShot
 
 struct FLeakFlash
 {
+	static constexpr double Lifetime = 0.24;
 	FVector Position;
 	double Expires;
 	double Radius;
+	bool bBoltHit = false;
 };
 
 struct FLeakExperienceDrop
@@ -92,7 +94,6 @@ struct FLeakExperienceDrop
 	FVector Position;
 	int32 Value;
 	double PickupTime = -1.;
-	static constexpr double PickupDuration = 0.24;
 };
 
 struct FLeakBolt
@@ -149,8 +150,12 @@ public:
 #endif
 	const TArray<ELeakUpgrade>& Choices() const { return Offers; }
 	double Duration() const { return Rules().Duration; }
-	const FLeakRunRules& Rules() const { return LeakRunRules(bFullRun); }
-	const FLeakWave& Wave() const { return Rules().Waves[WaveIndex]; }
+	const ULeakRunRules& Rules() const { return LeakRunRules(bFullRun); }
+	const FLeakWave& Wave() const
+	{
+		static const FLeakWave Empty;
+		return Rules().Waves.IsValidIndex(WaveIndex) ? Rules().Waves[WaveIndex] : Empty;
+	}
 	double FirstEvolution = -1.;
 	int32 RewardRevision = 0;
 	const TArray<FVector>& ChestLocations() const { return Chests; }
@@ -180,10 +185,10 @@ private:
 	int32 CreateSlugVisual(double Phase, const FVector& GroundPosition, ELeakEnemy Kind);
 	void UpdateSlugVisuals();
 	void UpdateRecordMesh(const APlayerController& Controller, const FVector& Target);
-	void UpdateSlashTrail();
+	void UpdateAttackVisuals(const ALeakArenaPawn& Pawn);
 	void CheckSupply(const ULeakCombatComponent& Combat);
 	void ChangeState(ELeakRunState NewState);
-	void DrawField(const ALeakArenaPawn& Pawn) const;
+	void DrawField() const;
 
 	UPROPERTY()
 	TObjectPtr<ULeakSnowfieldComponent> Snowfield;
@@ -195,7 +200,7 @@ private:
 	UPROPERTY()
 	TObjectPtr<ULeakArenaWidget> Widget;
 	UPROPERTY()
-	TObjectPtr<ULineBatchComponent> SlashTrail;
+	TObjectPtr<UProceduralMeshComponent> AttackMesh;
 	UPROPERTY()
 	TObjectPtr<UProceduralMeshComponent> RecordMesh;
 	UPROPERTY()
@@ -209,11 +214,11 @@ private:
 	TArray<ELeakUpgrade> Offers;
 	FRandomStream SupplyRandom;
 	FRandomStream SpawnRandom;
-	int32 Seed = 4247;
+	int32 Seed = ULeakArenaConfig::Get().DefaultSeed;
 	bool bFullRun = false;
 	int32 WaveIndex = 0;
 	int32 WaveBatch = 0;
-	int32 NextElite = 180;
+	double NextElite = 0.;
 	int32 NextMinute = 60;
 	int32 ReadyLevelsWithoutChest = 0;
 	TArray<FVector> Chests;
@@ -230,6 +235,7 @@ private:
 	int32 LivingSlugs = 0;
 	FQuat SlugSpriteRotation = FQuat::Identity;
 	FVector SlashOrigin = FVector::ZeroVector;
+	static constexpr double SlashTrailDuration = 0.20;
 	FVector SlashDirection = FVector::ForwardVector;
 	double SlashVisibleUntil = -1.;
 	double SlashReach = 0.;

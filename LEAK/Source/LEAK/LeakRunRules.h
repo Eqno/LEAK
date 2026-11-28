@@ -1,42 +1,75 @@
 #pragma once
 
-#include "LeakLoadout.h"
+#include "LeakArenaConfig.h"
+#include "LeakItemConfig.h"
+#include "LeakRunRules.generated.h"
 
+UENUM()
 enum class ELeakEntryPattern : uint8 { Surround, Front, AlternateSides, AllSides, Pincer };
 
+USTRUCT()
 struct FLeakWave
 {
-	double Start, Interval;
-	int32 Batch;
-	ELeakEntryPattern Pattern;
-	int32 HoundEvery;
-	const TCHAR* Name;
+	GENERATED_BODY()
+
+	UPROPERTY() double Start = 0;
+	UPROPERTY() double Interval = 1;
+	UPROPERTY() int32 Batch = 1;
+	UPROPERTY() ELeakEntryPattern Pattern = ELeakEntryPattern::Surround;
+	UPROPERTY() ELeakEnemy Enemy = ELeakEnemy::Slug;
+	UPROPERTY() ELeakEnemy Reinforcement = ELeakEnemy::Hound;
+	UPROPERTY() int32 ReinforcementEvery = 0;
+	UPROPERTY() int32 FlankEvery = 0;
+	UPROPERTY() FString Name;
 };
 
-struct FLeakRunRules
+UCLASS(Config=LeakArena, DefaultConfig)
+class ULeakRunRules : public UObject
 {
-	double Duration;
-	int32 Slots, EnemyLimit, RelicBonusPercent;
-	bool bStartsWithAltar, bEliteChests;
-	TConstArrayView<ELeakUpgrade> FirstOffer;
-	TConstArrayView<FLeakWave> Waves;
+	GENERATED_BODY()
+
+public:
+	bool IsPlayable() const
+	{
+		if (!ensureMsgf(Duration > 0 && Slots >= 0 && EnemyLimit > 0 && !Waves.IsEmpty()
+			&& (!bEliteChests || EliteInterval > 0), TEXT("Invalid mode settings for %s in DefaultLeakArena.ini"), *GetName())) return false;
+		double PreviousStart = -1.;
+		for (const FLeakWave& Wave : Waves)
+		{
+			if (!ensureMsgf(Wave.Start >= 0 && Wave.Start > PreviousStart && Wave.Interval > 0 && Wave.Batch >= 0,
+				TEXT("Invalid wave '%s' in DefaultLeakArena.ini: check Start order, Interval and Batch"), *Wave.Name)) return false;
+			PreviousStart = Wave.Start;
+		}
+		return true;
+	}
+
+	UPROPERTY(Config) FString DisplayName;
+	UPROPERTY(Config) double Duration;
+	UPROPERTY(Config) int32 Slots;
+	UPROPERTY(Config) int32 EnemyLimit;
+	UPROPERTY(Config) bool bEliteChests;
+	UPROPERTY(Config) TArray<ELeakUpgrade> StartingItems;
+	UPROPERTY(Config) TArray<ELeakUpgrade> FirstOffer;
+	UPROPERTY(Config) TArray<FLeakWave> Waves;
+	UPROPERTY(Config) ELeakEnemy EliteEnemy;
+	UPROPERTY(Config) double FirstEliteTime;
+	UPROPERTY(Config) double EliteInterval;
 };
 
-inline const FLeakRunRules& LeakRunRules(bool bFull)
+UCLASS()
+class ULeakSliceRules : public ULeakRunRules
 {
-	using Item = ELeakUpgrade;
-	using Pattern = ELeakEntryPattern;
-	static constexpr Item SliceFirst[] = {Item::Heater, Item::Blade, Item::RiotGear};
-	static constexpr Item FullFirst[] = {Item::Heater, Item::Ballista, Item::Sword};
-	static constexpr FLeakWave SliceWaves[] = {{0., 1.5, 4, Pattern::Surround, 0, TEXT("验证切片")}};
-	static constexpr FLeakWave FullWaves[] = {
-		{0.,   1.8, 3, Pattern::Front,          0, TEXT("林间接敌")},
-		{60.,  1.5, 4, Pattern::Front,          0, TEXT("侧翼增援")},
-		{180., 1.4, 5, Pattern::AlternateSides, 0, TEXT("两翼交替")},
-		{300., 1.3, 6, Pattern::AllSides,       0, TEXT("四面合围")},
-		{420., 1.2, 7, Pattern::Pincer,         3, TEXT("猎狗夹击")}
-	};
-	static const FLeakRunRules Slice{90., 3, 300, ULeakItemConfig::Get().SliceDamageBonusPercent, true, false, SliceFirst, SliceWaves};
-	static const FLeakRunRules Full{480., 4, 300, ULeakItemConfig::Get().FullDamageBonusPercent, false, true, FullFirst, FullWaves};
-	return bFull ? Full : Slice;
+	GENERATED_BODY()
+};
+
+UCLASS()
+class ULeakFullRules : public ULeakRunRules
+{
+	GENERATED_BODY()
+};
+
+inline const ULeakRunRules& LeakRunRules(bool bFull)
+{
+	if (bFull) return *GetDefault<ULeakFullRules>();
+	return *GetDefault<ULeakSliceRules>();
 }

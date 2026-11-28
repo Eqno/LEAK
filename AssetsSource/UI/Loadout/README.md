@@ -1,13 +1,14 @@
 # 战备图标来源
 
-图像取自 PRTS，原作美术归《明日方舟》权利方所有。游戏内的单装置进阶沿用基础装置图标。
+图像取自 PRTS 和 MAA，原作美术归《明日方舟》权利方所有。游戏内的单装置进阶沿用基础装置图标。
 
 新增 HUD、装备或藏品图标时，优先使用 PRTS 上对应的原图，并在下表登记来源。需要自行绘制的控件沿用战斗 HUD 的炭黑底、浅灰卡面和黄色交互高亮。
 
-| 设计名称 | 文件 | 图像内容 | PRTS 来源 |
+| 设计名称 | 文件 | 图像内容 | 素材来源 |
 | --- | --- | --- | --- |
 | 塔露拉 | `T_TalulahPortrait.png` | 战斗 HUD 干员头像 | [原图](https://media.prts.wiki/c/cb/%E5%A4%B4%E5%83%8F_%E5%A1%94%E9%9C%B2%E6%8B%89.png) |
 | 日冕重烈 | `T_Corona.png` | 技能状态图标 | [原图](https://media.prts.wiki/7/7f/%E6%8A%80%E8%83%BD_%E6%97%A5%E5%86%95%E9%87%8D%E7%83%88.png) |
+| 技能就绪 | `T_SkillReady.png` | 干员头顶提示，纯绿遮罩已转为透明 | [MAA 战斗识别模板](https://raw.githubusercontent.com/MaaAssistantArknights/MaaAssistantArknights/HEAD/resource/template/Battle/BattleFlag/BattleSkillReady.png) |
 | 基础作战记录 | `T_BasicRecord.png` | 升级经验栏图标 | [原图](https://media.prts.wiki/a/a6/%E9%81%93%E5%85%B7_%E5%9F%BA%E7%A1%80%E4%BD%9C%E6%88%98%E8%AE%B0%E5%BD%95.png) |
 | 长剑 | `T_Sword.png` | 干员技能 · 阂断骤雪 | [条目](https://prts.wiki/w/%E6%96%87%E4%BB%B6%3A%E6%8A%80%E8%83%BD%20%E9%98%82%E6%96%AD%E9%AA%A4%E9%9B%AA.png) · [原图](https://media.prts.wiki/2/2a/%E6%8A%80%E8%83%BD_%E9%98%82%E6%96%AD%E9%AA%A4%E9%9B%AA.png) |
 | 守护铳 | `T_GuardianGun.png` | 干员技能 · 过载模式 | [条目](https://prts.wiki/w/%E6%96%87%E4%BB%B6%3A%E6%8A%80%E8%83%BD%20%E8%BF%87%E8%BD%BD%E6%A8%A1%E5%BC%8F.png) · [原图](https://media.prts.wiki/6/64/%E6%8A%80%E8%83%BD_%E8%BF%87%E8%BD%BD%E6%A8%A1%E5%BC%8F.png) |
