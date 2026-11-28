@@ -1,9 +1,11 @@
 #include "LeakArenaMode.h"
 
 #include "LeakArenaWidget.h"
+#include "LeakMapConfig.h"
 #include "LeakVisualConfig.h"
 #include "LeakSnowfieldComponent.h"
 #include "Camera/CameraComponent.h"
+#include "Components/AudioComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "ConvexVolume.h"
@@ -312,14 +314,22 @@ void ALeakArenaPawn::PlaySlash(const FVector& Direction)
 {
 	if (!bSpineReady) return;
 	Animation->SetScaleX(SpriteScaleForDirection(Direction, MovementScaleX));
-	SlashFacingRemaining = Animation->GetAnimationDuration(ULeakArenaConfig::Get().AttackClip);
-	Animation->SetAnimation(1, ULeakArenaConfig::Get().AttackClip, false);
+	const bool bSkillAttack = Combat->IsCasting() && (Combat->Uses(TEXT("SilverAsh")) || Combat->Uses(TEXT("Lappland")));
+	const FString Clip = bSkillAttack && Animation->HasAnimation(TEXT("Skill")) ? TEXT("Skill") : ULeakArenaConfig::Get().AttackClip;
+	SlashFacingRemaining = Animation->GetAnimationDuration(Clip);
+	Animation->SetAnimation(1, Clip, false);
 	Animation->AddEmptyAnimation(1, 0.1f, 0.f);
 }
 
 void ALeakArenaPawn::PlayCastAnimation(double Duration)
 {
 	if (!bSpineReady) return;
+	if (Combat->Uses(TEXT("W")) && Animation->HasAnimation(TEXT("Skill_3")))
+	{
+		Animation->SetAnimation(2, TEXT("Skill_3"), false);
+		Animation->AddEmptyAnimation(2, 0.1f, 0.f);
+	}
+	if (!Combat->UsesFireWaves()) return;
 	Animation->ClearTrack(1);
 	SlashFacingRemaining = 0.;
 	Animation->SetScaleX(SpriteScaleForDirection(Combat->CastDirection, MovementScaleX));
@@ -356,6 +366,7 @@ void ALeakArenaPawn::SetRunAnimationState(ELeakRunState State)
 	{
 		TalulahWalkWeight = 0.f;
 		Sprite->SetRelativeLocation(TalulahFootAnchor);
+		Animation->ClearTrack(2);
 		Animation->ClearTrack(1);
 		Animation->SetAnimation(0, ULeakArenaConfig::Get().DeathClip, false);
 	}
@@ -575,6 +586,7 @@ void ALeakArenaMode::PlaySoundCue(FLeakSoundPlayback& Cue, const ALeakArenaPawn*
 void ALeakArenaMode::ChangeState(ELeakRunState NewState)
 {
 	RunState = NewState;
+	UpdateMusic();
 	switch (NewState)
 	{
 	case ELeakRunState::Supply: PlayArenaSound(TEXT("Supply")); break;
@@ -589,6 +601,59 @@ void ALeakArenaMode::ChangeState(ELeakRunState NewState)
 	if (ALeakArenaPawn* Pawn = Controller ? Cast<ALeakArenaPawn>(Controller->GetPawn()) : nullptr)
 		Pawn->SetRunAnimationState(NewState);
 	UpdateInputMode();
+}
+
+void ALeakArenaMode::UpdateMusic()
+{
+	if (!GetWorld()->AllowAudioPlayback()) return;
+	const auto* Audio = GetDefault<ULeakAudioConfig>();
+	const auto& Themes = ULeakMapConfig::Get().Themes;
+	const int32 Stage = Snowfield->CurrentMapIndex();
+	FName Track;
+	if (RunState == ELeakRunState::SelectMode) Track = Audio->MenuMusic;
+	else if (RunState != ELeakRunState::Victory && RunState != ELeakRunState::Defeat && Themes.IsValidIndex(Stage))
+		Track = Themes[Stage].BattleMusic;
+	if (PlayingMusic == Track) return;
+
+	if (IsValid(MusicPlayer))
+	{
+		MusicPlayer->OnAudioFinishedNative.RemoveAll(this);
+		MusicPlayer->FadeOut(0.45f, 0.f);
+	}
+	MusicPlayer = nullptr;
+	MusicLoop = nullptr;
+	PlayingMusic = NAME_None;
+	if (Track.IsNone() || Audio->MusicVolume <= 0.f) return;
+
+	auto LoadSection = [Track](const TCHAR* Suffix)
+	{
+		const FString Asset = Track.ToString() + Suffix;
+		return LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/Audio/Music/%s.%s"), *Asset, *Asset));
+	};
+	MusicLoop = LoadSection(TEXT("_loop"));
+	if (!MusicLoop) return;
+	USoundBase* Intro = LoadSection(TEXT("_intro"));
+	MusicPlayer = UGameplayStatics::CreateSound2D(this, Intro ? Intro : MusicLoop.Get(), Audio->MusicVolume);
+	if (!MusicPlayer) return;
+	PlayingMusic = Track;
+	if (Intro) MusicPlayer->OnAudioFinishedNative.AddUObject(this, &ALeakArenaMode::StartMusicLoop);
+	MusicPlayer->FadeIn(0.45f);
+}
+
+void ALeakArenaMode::StartMusicLoop(UAudioComponent* FinishedIntro)
+{
+	if (FinishedIntro != MusicPlayer || !MusicLoop) return;
+	MusicPlayer = UGameplayStatics::SpawnSound2D(this, MusicLoop, GetDefault<ULeakAudioConfig>()->MusicVolume);
+}
+
+void ALeakArenaMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (IsValid(MusicPlayer))
+	{
+		MusicPlayer->OnAudioFinishedNative.RemoveAll(this);
+		MusicPlayer->Stop();
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void ALeakArenaMode::UpdateInputMode()
@@ -833,7 +898,9 @@ void ALeakArenaMode::QueueDeveloperSpawns(int32 Count)
 
 bool ALeakArenaMode::SwitchDeveloperMap()
 {
-	return RunState == ELeakRunState::Combat && bDeveloperPanelOpen && Snowfield->SwitchMap();
+	if (RunState != ELeakRunState::Combat || !bDeveloperPanelOpen || !Snowfield->SwitchMap()) return false;
+	UpdateMusic();
+	return true;
 }
 
 void ALeakArenaMode::SpawnDeveloperBatch()
@@ -867,7 +934,7 @@ void ALeakArenaMode::Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, dou
 		if (Combat.StartCast(Elapsed, Pawn.Facing))
 		{
 			bCastStarted = true;
-			if (Combat.UsesFireWaves()) Pawn.PlayCastAnimation(ItemConfig.Skill.Duration);
+			Pawn.PlayCastAnimation(Combat.Skill().Duration);
 			PlayArenaSound(TEXT("SkillCast"));
 		}
 		bRequestedCast = false;
@@ -907,6 +974,15 @@ void ALeakArenaMode::Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, dou
 	FVector BoltDirection = FVector::ZeroVector;
 	const float PulseDamage = Combat.WaveRadius >= 0. ? Combat.Damage(Combat.Loadout.Altar().Damage, ELeakDamage::Arts) : 0.f;
 	const double PreviousContactHit = Combat.LastContactHitTime();
+	for (int32 Index = DeathBlasts.Num() - 1; Index >= 0; --Index)
+	{
+		const FDeathBlast& Blast = DeathBlasts[Index];
+		if (Elapsed < Blast.Expires) continue;
+		Blasts.Add({Blast.Center, Elapsed + ULeakVisualConfig::Get().FlashSeconds, Blast.Radius});
+		if (FVector::DistSquared2D(PlayerPosition, Blast.Center) <= FMath::Square(Blast.Radius))
+			Combat.TakeHit(Elapsed, Blast.Damage, false);
+		DeathBlasts.RemoveAtSwap(Index);
+	}
 	SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
 	{
 		for (FLeakSlugFragment& Slug : Chunk.GetMutableFragmentView<FLeakSlugFragment>())
@@ -952,7 +1028,7 @@ void ALeakArenaMode::Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, dou
 			}
 		}
 	});
-	if (!Combat.UsesFireWaves()) AdvanceOperatorWeapon(Pawn, Manager, Context, bCastStarted);
+	if (!Combat.UsesFireWaves()) AdvanceOperatorWeapon(Pawn, Manager, Context, bCastStarted, Step);
 	if (!AttackDirection.IsNearlyZero())
 	{
 		Combat.NextSlash = Elapsed + Sword->Cooldown;
@@ -1100,7 +1176,7 @@ void ALeakArenaMode::AdvanceBolts(FMassEntityManager& Manager, FMassExecutionCon
 		{
 			auto& Target = Manager.GetFragmentDataChecked<FLeakSlugFragment>(Hit.Entity);
 			DamageSlug(Target, Bolt.Damage, Bolt.Position, Bolt.Type);
-			if (Bolt.Projectile == ELeakProjectile::WolfBlade) Target.FragileUntil = Elapsed + 4.;
+			if (Bolt.Projectile == ELeakProjectile::WolfBlade) Target.ApplySpiritualDestruction(Elapsed);
 			if (Bolt.FollowUpArtsDamage > 0.f) DamageSlug(Target, Bolt.FollowUpArtsDamage, Bolt.Position, ELeakDamage::Arts);
 			if (Bolt.Knockback > 0. && Target.Health > 0.f)
 			{
@@ -1212,8 +1288,13 @@ void ALeakArenaMode::DamageSlug(FLeakSlugFragment& Slug, float Damage, const FVe
 {
 	if (Slug.Health <= 0.f || Damage <= 0.f) return;
 	const auto& Enemy = ULeakArenaConfig::Get().Enemy(Slug.Kind);
-	if (Elapsed < Slug.FragileUntil) Damage *= 1.15f;
-	if (Type == ELeakDamage::Arts && Elapsed < Slug.ArtsVulnerableUntil) Damage *= 1.f + Slug.ArtsVulnerability;
+	if (Elapsed < Slug.SpiritualDestructionUntil) Damage *= 1.15f;
+	if (Type == ELeakDamage::Arts)
+	{
+		const float Spray = Elapsed < Slug.FlameVulnerableUntil ? 0.25f : 0.f;
+		const float Field = Elapsed < Slug.ArtsVulnerableUntil ? Slug.ArtsVulnerability : 0.f;
+		Damage *= 1.f + FMath::Max(Spray, Field);
+	}
 	if (SelectedOperator == TEXT("W") && Type == ELeakDamage::Physical && Elapsed < Slug.StunUntil) Damage *= 1.4f;
 	if (SelectedOperator == TEXT("SilverAsh") && (Enemy.bDropsChest || Slug.Kind == TEXT("Hound"))) Damage *= 1.15f;
 	Slug.Health -= Damage * (Type == ELeakDamage::Physical ? Enemy.PhysicalMultiplier : Enemy.ArtsMultiplier);
@@ -1237,6 +1318,8 @@ void ALeakArenaMode::ResolveDeaths(FMassEntityManager& Manager, FMassExecutionCo
 			Visual.bDying = true;
 			Visual.ClipStart = Elapsed;
 			const auto& Enemy = ULeakArenaConfig::Get().Enemy(Slugs[Index].Kind);
+			if (Enemy.DeathBlastDamage > 0.f && Elapsed >= Slugs[Index].SpiritualDestructionUntil)
+				DeathBlasts.Add({Slugs[Index].Position, Elapsed + Enemy.DeathBlastDelay, Enemy.DeathBlastRadius, Enemy.DeathBlastDamage});
 			if (Visual.Animation) Visual.Animation->SetAnimation(0, Enemy.DeathAnimation, false);
 			if (Enemy.Experience > 0) ExperienceDrops.Add({Slugs[Index].Position, Enemy.Experience});
 			if (Rules().bEliteChests && Enemy.bDropsChest) Chests.Add(Slugs[Index].Position);

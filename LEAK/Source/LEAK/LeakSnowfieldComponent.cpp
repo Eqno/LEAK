@@ -16,6 +16,13 @@
 
 namespace
 {
+int32 GetTreeVariantCount(const UTexture2D& Atlas)
+{
+	// The atlas contains one row of square cells. Render dimensions can belong to a placeholder during compilation.
+	const FIntPoint Size = Atlas.GetImportedSize();
+	return Size.Y > 0 ? FMath::Max(1, Size.X / Size.Y) : 1;
+}
+
 bool IsSnowTrail(const ULeakMapConfig& Map, int32 X, int32 Y)
 {
 	const double MainTrailY = Map.TrailAmplitude * FMath::Sin(X * Map.TrailFrequency) + X * Map.TrailSlope;
@@ -127,8 +134,7 @@ void ULeakSnowfieldComponent::BeginPlay()
 	auto* Texture = LoadObject<UTexture2D>(nullptr, *Map.Themes[MapIndex].SceneryPath);
 	auto* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Paper2D/MaskedUnlitSpriteMaterial.MaskedUnlitSpriteMaterial"));
 	if (!Texture || !Material) return;
-	// The atlas is a single row of square cells. Older imports contain one standalone tree.
-	TreeVariantCount = FMath::Max(1, Texture->GetSizeX() / FMath::Max(1, Texture->GetSizeY()));
+	TreeVariantCount = GetTreeVariantCount(*Texture);
 	Trees = NewObject<UProceduralMeshComponent>(GetOwner());
 	Trees->SetupAttachment(this);
 	Trees->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -212,7 +218,7 @@ bool ULeakSnowfieldComponent::SelectMap(int32 Next)
 	Layout = NextLayout;
 	MapIndex = Next;
 	Material->SetTextureParameterValue(TEXT("SpriteTexture"), Texture);
-	TreeVariantCount = FMath::Max(1, Texture->GetSizeX() / FMath::Max(1, Texture->GetSizeY()));
+	TreeVariantCount = GetTreeVariantCount(*Texture);
 	for (const auto& Pair : VisibleChunks)
 		FillChunk(*Pair.Value, Pair.Key);
 	if (!PreviousBounds.IsEmpty()) DrawTrees(PreviousBounds);

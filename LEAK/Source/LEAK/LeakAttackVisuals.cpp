@@ -127,6 +127,16 @@ void ALeakArenaMode::UpdateAttackVisuals(const ALeakArenaPawn& Pawn)
 	}
 	if (ScorchUntil > Elapsed) Effects.Ring(ScorchCenter, 80., 8., Flame, FlameEdge);
 	for (const auto& Charge : Charges) Effects.Ring(Charge.Position, 48., 6., Flame, HotCore);
+	for (const auto& Grenade : Grenades)
+	{
+		if (Elapsed < Grenade.LaunchTime) continue;
+		const double T = FMath::Clamp((Elapsed - Grenade.LaunchTime) / (Grenade.ImpactTime - Grenade.LaunchTime), 0., 1.);
+		const FVector Position = FMath::Lerp(Grenade.Origin, Grenade.Impact, T) + FVector::UpVector * (180. * T * (1. - T));
+		const FVector Direction = (Grenade.Impact - Grenade.Origin).GetSafeNormal2D(UE_SMALL_NUMBER, Pawn.Facing);
+		Effects.Dart(Position, Direction, 22., 10., 8., Gold, Steel, FlameEdge);
+	}
+	for (const auto& Blast : DeathBlasts)
+		Effects.Ring(Blast.Center, Blast.Radius, 6., FLinearColor::Red, FlameEdge);
 	if (SlashVisibleUntil > Elapsed)
 	{
 		const double Progress = FMath::Clamp(1. - (SlashVisibleUntil - Elapsed) / FMath::Max(UE_DOUBLE_SMALL_NUMBER, Style.SlashSeconds), 0., 1.);

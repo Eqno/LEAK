@@ -63,7 +63,7 @@ private:
 	UFUNCTION() void SwitchMap();
 	void Select(int32 Index);
 	enum class ETerminalPage : uint8 { Home, Stages, Operators };
-	void BuildMainMenu(int32 MapIndex);
+	void BuildMainMenu(int32 MapIndex, ETerminalPage InitialPage);
 	void ShowTerminalPage(ETerminalPage Page);
 	void ChooseOperator(FName Id);
 	void DeployStage(FName ModeId);

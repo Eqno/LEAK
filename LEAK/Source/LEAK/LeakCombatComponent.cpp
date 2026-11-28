@@ -77,18 +77,23 @@ float ULeakCombatComponent::Damage(float Base, ELeakDamage Type) const
 
 void ULeakCombatComponent::TakeContactHit(double Now, float BaseDamage)
 {
+	TakeHit(Now, BaseDamage, true);
+}
+
+void ULeakCombatComponent::TakeHit(double Now, float BaseDamage, bool bContact)
+{
 	const auto& Config = ULeakItemConfig::Get();
 	const bool bArmored = Loadout.HasEffect(ELeakItemEffect::ContactArmor);
 	if (Health <= 0.f || Now < LastContactHit + (bArmored ? Config.ArmoredInvulnerability : Config.ContactInvulnerability)) return;
-	if (Uses(TEXT("W")) && Now >= NextAmbush)
+	if (bContact && Uses(TEXT("W")) && Now >= NextAmbush)
 	{
 		NextAmbush = Now + 6.;
 		LastContactHit = Now;
 		return;
 	}
 	NextAmbush = Now + 6.;
-	if (Uses(TEXT("SilverAsh")) && IsCasting()) BaseDamage *= 1.3f;
-	const float Incoming = bArmored ? FMath::Max(Config.MinimumContactDamage, BaseDamage - Config.ContactReduction) : BaseDamage;
+	if (bContact && Uses(TEXT("SilverAsh")) && IsCasting()) BaseDamage *= 1.3f;
+	const float Incoming = bContact && bArmored ? FMath::Max(Config.MinimumContactDamage, BaseDamage - Config.ContactReduction) : BaseDamage;
 	const float Absorbed = FMath::Min(Barrier, Incoming);
 	Barrier -= Absorbed;
 	Health = FMath::Max(0.f, Health - (Incoming - Absorbed));
@@ -126,6 +131,11 @@ bool ULeakCombatComponent::TakeFireWave(double Now, int32& Rays)
 		Rays = Config.FireWaves[WaveIndex].Rays;
 		++WaveIndex;
 		return true;
+	}
+	if (Uses(TEXT("Ifrit")) && NextSelfDamage <= CastStart + Skill().Duration && Now >= NextSelfDamage)
+	{
+		Health = FMath::Min(Health, FMath::Max(1.f, Health - 2.f));
+		NextSelfDamage += 1.;
 	}
 	if (Age >= Skill().Duration) WaveIndex = -1;
 	return false;

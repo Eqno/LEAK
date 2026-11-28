@@ -18,6 +18,9 @@ struct FLeakEnemyStats
 	UPROPERTY() float Health = 1;
 	UPROPERTY() double Speed = 0;
 	UPROPERTY() float ContactDamage = 0;
+	UPROPERTY() float DeathBlastDamage = 0.f;
+	UPROPERTY() double DeathBlastRadius = 0.;
+	UPROPERTY() double DeathBlastDelay = 0.;
 	UPROPERTY() float PhysicalMultiplier = 1;
 	UPROPERTY() float ArtsMultiplier = 1;
 	UPROPERTY() int32 Experience = 1;

@@ -23,6 +23,7 @@ class USpineSkeletonAnimationComponent;
 class USpineSkeletonComponent;
 class USpineSkeletonRendererComponent;
 class USoundBase;
+class UAudioComponent;
 
 enum class ELeakRunState : uint8 { SelectMode, Combat, Supply, Chest, Victory, Defeat };
 
@@ -52,8 +53,10 @@ struct FLeakSlugFragment : public FMassFragment
 	FName Kind = TEXT("Slug");
 	double SlowUntil = 0.;
 	double StunUntil = 0.;
-	double FragileUntil = 0.;
+	double SpiritualDestructionUntil = 0.;
+	void ApplySpiritualDestruction(double Now) { SpiritualDestructionUntil = Now + 4.; }
 	double ArtsVulnerableUntil = 0.;
+	double FlameVulnerableUntil = 0.;
 	float ArtsVulnerability = 0.f;
 	int32 LastHeatWave = INDEX_NONE;
 	int32 LastDetonationWave = INDEX_NONE;
@@ -164,6 +167,7 @@ class ALeakArenaMode : public AGameModeBase
 public:
 	ALeakArenaMode();
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 	const ULeakSnowfieldComponent* GetSnowfield() const { return Snowfield; }
 
@@ -215,7 +219,7 @@ private:
 	bool bDeveloperPanelOpen = false;
 	int32 PendingDeveloperSpawns = 0;
 #endif
-	void AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityManager& Manager, FMassExecutionContext& Context, bool bCastStarted);
+	void AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityManager& Manager, FMassExecutionContext& Context, bool bCastStarted, double Step);
 	struct FTimedCharge
 	{
 		FMassEntityHandle Target;
@@ -223,6 +227,25 @@ private:
 		double Expires;
 	};
 	TArray<FTimedCharge> Charges;
+	struct FGrenade
+	{
+		FVector Origin;
+		FVector Impact;
+		double LaunchTime;
+		double ImpactTime;
+		double Radius;
+		float Damage;
+		bool bStuns;
+	};
+	TArray<FGrenade> Grenades;
+	struct FDeathBlast
+	{
+		FVector Center;
+		double Expires;
+		double Radius;
+		float Damage;
+	};
+	TArray<FDeathBlast> DeathBlasts;
 	double NextTalentCharge = 6.;
 	int32 BurstRemaining = 0;
 	int32 GrenadeCount = 0;
@@ -250,6 +273,11 @@ private:
 	void UpdateAttackVisuals(const ALeakArenaPawn& Pawn);
 	void CheckSupply(const ULeakCombatComponent& Combat);
 	void ChangeState(ELeakRunState NewState);
+	void UpdateMusic();
+	void StartMusicLoop(UAudioComponent* FinishedIntro);
+	FName PlayingMusic;
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> MusicPlayer;
+	UPROPERTY(Transient) TObjectPtr<USoundBase> MusicLoop;
 	void DrawField() const;
 	void PlayArenaSound(FName Event, TOptional<FVector> Origin = {});
 	void PlaySoundCue(FLeakSoundPlayback& Cue, const ALeakArenaPawn* Pawn, TOptional<FVector> Origin);

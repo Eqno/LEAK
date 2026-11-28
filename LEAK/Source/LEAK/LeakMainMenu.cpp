@@ -33,7 +33,7 @@ void PlaceMenuWidget(UCanvasPanel* Canvas, UWidget* Child, FVector2D Position, F
 }
 }
 
-void ULeakArenaWidget::BuildMainMenu(int32 MapIndex)
+void ULeakArenaWidget::BuildMainMenu(int32 MapIndex, ETerminalPage InitialPage)
 {
 	const auto& Hud = ULeakHudConfig::Get();
 	auto* Mode = GetWorld()->GetAuthGameMode<ALeakArenaMode>();
@@ -207,7 +207,7 @@ void ULeakArenaWidget::BuildMainMenu(int32 MapIndex)
 	AddText(Canvas, {291, 763}, TEXT("移动"), 15, Muted);
 	AddText(Canvas, {397, 763}, Controls.CastKey.GetDisplayName().ToString(), 16, Paper, TEXT("Bold"), 90);
 	AddText(Canvas, {493, 763}, Active->Skill().Name, 15, Muted);
-	ShowTerminalPage(ETerminalPage::Home);
+	ShowTerminalPage(InitialPage);
 }
 
 void ULeakArenaWidget::ChooseOperator(FName Id)
@@ -217,8 +217,7 @@ void ULeakArenaWidget::ChooseOperator(FName Id)
 	const int32 MapIndex = StagePicker->GetSelectedIndex();
 	Mode->SelectedOperator = Id;
 	MainMenu->RemoveFromParent();
-	BuildMainMenu(MapIndex);
-	ShowTerminalPage(ETerminalPage::Stages);
+	BuildMainMenu(MapIndex, ETerminalPage::Stages);
 }
 
 void ULeakArenaWidget::ShowTerminalPage(ETerminalPage Page)

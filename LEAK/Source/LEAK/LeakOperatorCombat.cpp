@@ -4,7 +4,7 @@
 #include "MassExecutionContext.h"
 
 void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityManager& Manager,
-	FMassExecutionContext& Context, bool bCastStarted)
+	FMassExecutionContext& Context, bool bCastStarted, double Step)
 {
 	auto& Combat = *Pawn.Combat;
 	const auto& Op = *Combat.Operator;
@@ -17,17 +17,25 @@ void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityMana
 	const bool bW = Combat.Uses(TEXT("W"));
 	const bool bSilver = Combat.Uses(TEXT("SilverAsh"));
 	const bool bWolf = Combat.Uses(TEXT("Lappland"));
+	const bool bTrueSilver = bSilver && bActive;
+	if (bTrueSilver)
+	{
+		const double Yaw = FMath::FixedTurn(Combat.CastDirection.Rotation().Yaw, Pawn.Facing.Rotation().Yaw, 90. * Step);
+		Combat.CastDirection = FRotator(0., Yaw, 0.).Vector();
+	}
 
-	auto Blast = [&](FVector Center, double Radius, float Base, ELeakDamage Type, double Stun, float ArtsDebuff)
+	auto Blast = [&](FVector Center, double Radius, float Base, ELeakDamage Type, double Stun, float ArtsDebuff, double StunRadius = 0.)
 	{
 		Blasts.Add({Center, Elapsed + ULeakVisualConfig::Get().FlashSeconds, Radius});
 		SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
 		{
 			for (auto& Enemy : Chunk.GetMutableFragmentView<FLeakSlugFragment>())
 			{
-				if (Enemy.Health <= 0.f || FVector::DistSquared2D(Center, Enemy.Position) > Radius * Radius) continue;
+				const double DistanceSq = FVector::DistSquared2D(Center, Enemy.Position);
+				if (Enemy.Health <= 0.f || DistanceSq > Radius * Radius) continue;
 				DamageSlug(Enemy, Combat.Damage(Base, Type), Center, Type);
-				Enemy.StunUntil = FMath::Max(Enemy.StunUntil, Elapsed + Stun);
+				if (Stun > 0. && DistanceSq <= StunRadius * StunRadius)
+					Enemy.StunUntil = FMath::Max(Enemy.StunUntil, Elapsed + Stun);
 				if (ArtsDebuff > 0.f)
 				{
 					Enemy.ArtsVulnerability = ArtsDebuff;
@@ -42,8 +50,16 @@ void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityMana
 		if (Manager.IsEntityValid(Charge.Target))
 			Charge.Position = Manager.GetFragmentDataChecked<FLeakSlugFragment>(Charge.Target).Position;
 		if (Elapsed < Charge.Expires) continue;
-		Blast(Charge.Position, 200., 48.f, ELeakDamage::Physical, 2., 0.f);
+		Blast(Charge.Position, 200., 48.f, ELeakDamage::Physical, 2., 0.f, 200.);
 		Charges.RemoveAtSwap(I);
+	}
+	for (int32 I = Grenades.Num() - 1; I >= 0; --I)
+	{
+		const FGrenade& Grenade = Grenades[I];
+		if (Elapsed < Grenade.ImpactTime) continue;
+		Blast(Grenade.Impact, Grenade.Radius, Grenade.Damage, ELeakDamage::Physical, Grenade.bStuns ? 0.5 : 0., 0.f, 80.);
+		PlayArenaSound(TEXT("FireImpact"), Grenade.Impact);
+		Grenades.RemoveAtSwap(I);
 	}
 	if (bIfrit)
 	{
@@ -57,18 +73,17 @@ void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityMana
 			Blast(Origin, 420., 14.f, ELeakDamage::Arts, 0., 0.35f);
 			Combat.NextSkillPulse += 0.5;
 		}
-		if (bActive && Elapsed >= Combat.NextSelfDamage)
-		{
-			Combat.Health = FMath::Min(Combat.Health, FMath::Max(1.f, Combat.Health - 2.f));
-			Combat.NextSelfDamage += 1.;
-		}
 		if (Elapsed <= ScorchUntil && Elapsed >= NextScorch)
 		{
 			Blast(ScorchCenter, 80., 10.f, ELeakDamage::Arts, 0., 0.f);
 			NextScorch += 1.;
 		}
 	}
-	if (bCastStarted && (bSilver || Combat.Uses(TEXT("Exusiai")))) Combat.NextSlash = Elapsed;
+	if (bCastStarted && (bSilver || Combat.Uses(TEXT("Exusiai"))))
+	{
+		BurstRemaining = 0;
+		Combat.NextSlash = Elapsed;
+	}
 	const bool bBurst = BurstRemaining > 0 && Elapsed >= NextBurstShot;
 	if (!bBurst && Elapsed < Combat.NextSlash && !(bCastStarted && bW)) return;
 
@@ -124,7 +139,7 @@ void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityMana
 		const float FollowUp = bWolf && Rank == 4 ? Combat.Damage(Stats.Damage * 0.25f, ELeakDamage::Arts) : 0.f;
 		Bolts.Add({Origin, Direction, Range, Hits, Combat.Damage(Damage, Type), {}, Type, Projectile, Knockback, FollowUp});
 	};
-	if (!bBurst) Pawn.PlaySlash(Dir);
+	if (!bBurst) Pawn.PlaySlash(bTrueSilver ? Combat.CastDirection : Dir);
 	if (!bBurst) Combat.NextSlash = Elapsed + Stats.Cooldown;
 	if (Combat.Uses(TEXT("Exusiai")))
 	{
@@ -142,15 +157,12 @@ void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityMana
 	if (bW)
 	{
 		const int32 ShotsThisAttack = Rank == 4 && ++GrenadeCount % 3 == 0 ? 2 : 1;
+		const double FlightTime = FMath::Max(0.1, FVector::Dist2D(Origin, First.Position) / 1400.);
 		for (int32 I = 0; I < ShotsThisAttack; ++I)
-			Blast(First.Position, Stats.Width, Stats.Damage, ELeakDamage::Physical, 0., 0.f);
-		if (Rank >= 3)
-			for (const auto& Target : Targets)
-			{
-				auto& Enemy = Manager.GetFragmentDataChecked<FLeakSlugFragment>(Target.Entity);
-				if (FVector::DistSquared2D(Enemy.Position, First.Position) <= 6400.) Enemy.StunUntil = FMath::Max(Enemy.StunUntil, Elapsed + 0.5);
-			}
-		PlayArenaSound(TEXT("FireImpact"), First.Position);
+		{
+			const double Launch = Elapsed + I * 0.1;
+			Grenades.Add({Origin, First.Position, Launch, Launch + FlightTime, Stats.Width, Stats.Damage, Rank >= 3});
+		}
 		return;
 	}
 	if (bIfrit)
@@ -159,17 +171,19 @@ void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityMana
 		FlameEnd = Origin + Dir * Range;
 		FlameWidth = Stats.Width;
 		FlameUntil = Elapsed + 0.22;
-		for (const auto& Target : Targets)
+		SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
 		{
-			auto& Enemy = Manager.GetFragmentDataChecked<FLeakSlugFragment>(Target.Entity);
-			const FVector Offset = Enemy.Position - Origin;
-			const double Along = FVector::DotProduct(Offset, Dir);
-			if (Along < 0. || (Offset - Dir * Along).SizeSquared2D() > FMath::Square(Stats.Width / 2.)) continue;
-			DamageSlug(Enemy, Combat.Damage(Stats.Damage, ELeakDamage::Arts), Origin);
-			if (Elapsed >= Enemy.ArtsVulnerableUntil) Enemy.ArtsVulnerability = 0.f;
-			Enemy.ArtsVulnerability = FMath::Max(0.25f, Enemy.ArtsVulnerability);
-			Enemy.ArtsVulnerableUntil = Elapsed + 4.;
-		}
+			for (auto& Enemy : Chunk.GetMutableFragmentView<FLeakSlugFragment>())
+			{
+				if (Enemy.Health <= 0.f) continue;
+				const FVector Offset = Enemy.Position - Origin;
+				const double Along = FVector::DotProduct(Offset, Dir);
+				if (Along < 0. || Along > Range || (Offset - Dir * Along).SizeSquared2D() > FMath::Square(Stats.Width / 2.)) continue;
+				DamageSlug(Enemy, Combat.Damage(Stats.Damage, ELeakDamage::Arts), Origin);
+				// A normal hit must not extend the stronger field debuff.
+				Enemy.FlameVulnerableUntil = Elapsed + 4.;
+			}
+		});
 		if (Rank == 4)
 		{
 			ScorchCenter = FlameEnd;
@@ -187,7 +201,6 @@ void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityMana
 				Stats.Damage * 1.8f, MAX_int32, ELeakDamage::Arts);
 		return;
 	}
-	const bool bTrueSilver = bSilver && bActive;
 	if (!bTrueSilver && Targets[0].Distance > FMath::Square(Stats.Width))
 	{
 		Fire(Dir, Stats.Damage * 0.8f, Stats.Count, ELeakDamage::Physical);
@@ -195,7 +208,7 @@ void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityMana
 		return;
 	}
 	SlashOrigin = Origin;
-	SlashDirection = bTrueSilver ? Pawn.Facing : Dir;
+	SlashDirection = bTrueSilver ? Combat.CastDirection : Dir;
 	SlashReach = bTrueSilver ? Range : Stats.Width;
 	SlashHalfAngle = bTrueSilver ? 60. : 45.;
 	SlashVisibleUntil = Elapsed + ULeakVisualConfig::Get().SlashSeconds;
@@ -209,7 +222,7 @@ void ALeakArenaMode::AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityMana
 		DamageSlug(Enemy, Combat.Damage(bTrueSilver ? 42.f : Stats.Damage, ELeakDamage::Physical), Origin, ELeakDamage::Physical);
 		if (bWolf)
 		{
-			Enemy.FragileUntil = Elapsed + 4.;
+			Enemy.ApplySpiritualDestruction(Elapsed);
 			if (Rank == 4) DamageSlug(Enemy, Combat.Damage(Stats.Damage * 0.25f, ELeakDamage::Arts), Origin);
 		}
 		if (bTrueSilver && ++HitCount >= 6) break;

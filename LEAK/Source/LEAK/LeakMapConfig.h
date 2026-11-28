@@ -34,6 +34,7 @@ struct FLeakMapTheme
 	UPROPERTY() FString Name;
 	UPROPERTY(EditAnywhere) FString GroundPath;
 	UPROPERTY(EditAnywhere) FString SceneryPath;
+	UPROPERTY(EditAnywhere) FName BattleMusic;
 };
 
 UCLASS(Config=LeakMaps, DefaultConfig)

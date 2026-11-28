@@ -450,7 +450,7 @@ void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComp
 		{
 			HudStrip->SetVisibility(ESlateVisibility::Collapsed);
 			Panel->SetVisibility(ESlateVisibility::Collapsed);
-			BuildMainMenu(Mode.GetSnowfield()->CurrentMapIndex());
+			BuildMainMenu(Mode.GetSnowfield()->CurrentMapIndex(), ETerminalPage::Operators);
 		}
 		LastState = int32(ELeakRunState::SelectMode);
 		return;

@@ -41,6 +41,7 @@ public:
 	void AdvanceBarrier(double Now);
 	float Damage(float Base, ELeakDamage Type) const;
 	void TakeContactHit(double Now, float BaseDamage = ULeakArenaConfig::Get().Enemy(ULeakArenaConfig::Get().DefaultEnemy).ContactDamage);
+	void TakeHit(double Now, float BaseDamage, bool bContact);
 	double LastContactHitTime() const { return LastContactHit; }
 
 	double NextSlash = 0.;

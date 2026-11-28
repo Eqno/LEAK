@@ -32,5 +32,7 @@ class ULeakAudioConfig : public UObject
 	GENERATED_BODY()
 
 public:
+	UPROPERTY(Config) FName MenuMusic;
+	UPROPERTY(Config) float MusicVolume = 0.32f;
 	UPROPERTY(Config) TArray<FLeakSoundSettings> Sounds;
 };

@@ -21,3 +21,14 @@
 | 确认战备选择 | `Confirm.wav` | [g_ui_confirm](https://torappu.prts.wiki/assets/audio/general/g_ui/g_ui_confirm.wav) |
 | 作战胜利 | `Victory.wav` | [b_ui_rlbattle_win](https://torappu.prts.wiki/assets/audio/battle/b_ui/b_ui_rlbattle_win.wav) |
 | 作战失败 | `Defeat.wav` | [b_ui_rlbattle_lose](https://torappu.prts.wiki/assets/audio/battle/b_ui/b_ui_rlbattle_lose.wav) |
+
+## 背景音乐
+
+`Music/` 保留每首原曲的一次性前奏和循环段。曲名和事件来自 [PRTS 游戏音频索引](https://torappu.prts.wiki/gamedata/latest/excel/audio_data.json)。
+
+| 播放位置 | 曲名 | 原作事件 | WAV 来源 |
+| --- | --- | --- | --- |
+| 主界面 | 银凇止境 | `sys.ON_ROGUELIKE_LOADED.rogue_3` | [前奏](https://torappu.prts.wiki/assets/audio/music/rogue_3/m_sys_rouge3_theme1_intro.wav) · [循环](https://torappu.prts.wiki/assets/audio/music/rogue_3/m_sys_rouge3_theme1_loop.wav) |
+| 萨米雪林 | 猎食 | `battle.ON_GAME_READY.rl3normal1` | [前奏](https://torappu.prts.wiki/assets/audio/music/rogue_3/m_bat_rouge3_1_intro.wav) · [循环](https://torappu.prts.wiki/assets/audio/music/rogue_3/m_bat_rouge3_1_loop.wav) |
+| 界园 | 枕景 | `battle.ON_GAME_READY.rl5normal1` | [前奏](https://torappu.prts.wiki/assets/audio/music/rogue_5/m_bat_rouge5_1_intro.wav) · [循环](https://torappu.prts.wiki/assets/audio/music/rogue_5/m_bat_rouge5_1_loop.wav) |
+| 黑流树海 | 树海晕动症 | `battle.ON_GAME_READY.rl6normal1` | [前奏](https://torappu.prts.wiki/assets/audio/music/rogue_6/m_bat_rouge6_1_intro.wav) · [循环](https://torappu.prts.wiki/assets/audio/music/rogue_6/m_bat_rouge6_1_loop.wav) |

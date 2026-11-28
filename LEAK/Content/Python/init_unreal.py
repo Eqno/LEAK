@@ -92,9 +92,10 @@ def prepare_arena_art():
     project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
     arena = unreal.get_default_object(unreal.load_class(None, "/Script/LEAK.LeakArenaConfig"))
     operators = unreal.get_default_object(unreal.load_class(None, "/Script/LEAK.LeakOperatorConfig"))
-    rigs = {arena.get_editor_property("player_skeleton")}
-    rigs.update(row.get_editor_property("skeleton") for row in arena.get_editor_property("enemies"))
-    rigs.update(row.get_editor_property("rig") for row in operators.get_editor_property("roster"))
+    # Config classes can be exposed as plain unreal.Object without snake_case aliases.
+    rigs = {arena.get_editor_property("PlayerSkeleton")}
+    rigs.update(row.get_editor_property("Skeleton") for row in arena.get_editor_property("Enemies"))
+    rigs.update(row.get_editor_property("Rig") for row in operators.get_editor_property("Roster"))
     for rig in sorted(filter(None, rigs)):
         package = rig.split(".")[0]
         if not package.startswith("/Game/Characters/"):
@@ -114,19 +115,19 @@ def prepare_arena_art():
         })
 
     maps = unreal.get_default_object(unreal.load_class(None, "/Script/LEAK.LeakMapConfig"))
-    layouts = {str(row.get_editor_property("id")): row for row in maps.get_editor_property("layouts")}
-    for theme in maps.get_editor_property("themes"):
-        ground = Path(theme.get_editor_property("ground_path").split(".")[0])
-        scenery = Path(theme.get_editor_property("scenery_path").split(".")[0])
+    layouts = {str(row.get_editor_property("Id")): row for row in maps.get_editor_property("Layouts")}
+    for theme in maps.get_editor_property("Themes"):
+        ground = Path(theme.get_editor_property("GroundPath").split(".")[0])
+        scenery = Path(theme.get_editor_property("SceneryPath").split(".")[0])
         name = ground.stem.removeprefix("TS_")
         folder = ground.parent.name
         if (project.parent / "AssetsSource/Maps" / folder / f"T_{name}.png").is_file():
-            prepare_map(folder, name, scenery.stem, layouts[str(theme.get_editor_property("layout"))])
+            prepare_map(folder, name, scenery.stem, layouts[str(theme.get_editor_property("Layout"))])
 
 
 def prepare_map(map_name, ground_name, scenery_name, layout):
-    tile_pixels = layout.get_editor_property("tile_pixels")
-    padding = layout.get_editor_property("tile_padding")
+    tile_pixels = layout.get_editor_property("TilePixels")
+    padding = layout.get_editor_property("TilePadding")
     ground_filter = unreal.TextureFilter.TF_BILINEAR if padding else unreal.TextureFilter.TF_NEAREST
     sheet = prepare_map_texture(map_name, f"T_{ground_name}", ground_filter)
     prepare_map_texture(map_name, scenery_name)
@@ -154,3 +155,11 @@ prepare_loadout_icons()
 project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
 for wav in sorted((project.parent / "AssetsSource/Audio").glob("*.wav")):
     import_source(wav, "/Game/Audio/Arena", "ArenaSoundSourceHash")
+
+for wav in sorted((project.parent / "AssetsSource/Audio/Music").glob("*.wav")):
+    wave = import_source(wav, "/Game/Audio/Music", "ArenaMusicSourceHash")
+    looping = wav.stem.endswith("_loop")
+    if wave.get_editor_property("looping") != looping:
+        wave.set_editor_property("looping", looping)
+        if not unreal.get_editor_subsystem(unreal.EditorAssetSubsystem).save_loaded_asset(wave):
+            raise RuntimeError(f"Could not save music loop setting for {wav.name}")
