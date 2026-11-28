@@ -5,13 +5,35 @@
 #include "LeakMapConfig.generated.h"
 
 USTRUCT()
+struct FLeakGroundLandmark
+{
+	GENERATED_BODY()
+	UPROPERTY() FIntPoint Cell = FIntPoint::ZeroValue;
+	UPROPERTY() int32 Tile = 0;
+};
+
+USTRUCT(BlueprintType)
+struct FLeakGroundLayout
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere) FName Id;
+	UPROPERTY(EditAnywhere) int32 TilePixels = 128;
+	UPROPERTY(EditAnywhere) int32 TilePadding = 0;
+	UPROPERTY() TArray<int32> Edges;
+	UPROPERTY() TArray<int32> Forest;
+	UPROPERTY() TArray<int32> Trail;
+	UPROPERTY() TArray<FLeakGroundLandmark> Landmarks;
+};
+
+USTRUCT(BlueprintType)
 struct FLeakMapTheme
 {
 	GENERATED_BODY()
 
+	UPROPERTY(EditAnywhere) FName Layout;
 	UPROPERTY() FString Name;
-	UPROPERTY() FString GroundPath;
-	UPROPERTY() FString SceneryPath;
+	UPROPERTY(EditAnywhere) FString GroundPath;
+	UPROPERTY(EditAnywhere) FString SceneryPath;
 };
 
 UCLASS(Config=LeakMaps, DefaultConfig)
@@ -22,7 +44,12 @@ class ULeakMapConfig : public UObject
 public:
 	static const ULeakMapConfig& Get() { return *GetDefault<ULeakMapConfig>(); }
 
-	UPROPERTY(Config) TArray<FLeakMapTheme> Themes;
+	UPROPERTY(Config, EditAnywhere) TArray<FLeakMapTheme> Themes;
+	UPROPERTY(Config, EditAnywhere) TArray<FLeakGroundLayout> Layouts;
+	const FLeakGroundLayout* FindLayout(FName Id) const
+	{
+		return Layouts.FindByPredicate([Id](const FLeakGroundLayout& Layout) { return Layout.Id == Id; });
+	}
 	UPROPERTY(Config) int32 DefaultMapIndex;
 	UPROPERTY(Config) int32 ChunkSide;
 	UPROPERTY(Config) int32 TreeCellTiles;

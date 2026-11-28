@@ -23,17 +23,17 @@ bool IsSnowTrail(const ULeakMapConfig& Map, int32 X, int32 Y)
 	return FMath::Abs(Y - MainTrailY) < Map.TrailWidth || (Y > 0 && FMath::Abs(X - BranchX) < Map.BranchWidth);
 }
 
-int32 GroundTile(const ULeakMapConfig& Map, int32 X, int32 Y)
+int32 GroundTile(const ULeakMapConfig& Map, const FLeakGroundLayout& Layout, int32 X, int32 Y)
 {
 	// Neighbouring chunks sample the same two corners along their shared edge.
 	const int32 Corners = int32(IsSnowTrail(Map, X, Y)) | (int32(IsSnowTrail(Map, X + 1, Y)) << 1)
 		| (int32(IsSnowTrail(Map, X + 1, Y + 1)) << 2) | (int32(IsSnowTrail(Map, X, Y + 1)) << 3);
-	if (Corners != 0 && Corners != 15) return Corners;
+	if (Corners != 0 && Corners != 15) return Layout.Edges[Corners - 1];
 	FRandomStream Variation(HashCombine(GetTypeHash(X), GetTypeHash(Y)));
-	if (Corners == 15) return Variation.RandRange(28, 31);
-	if (X == -2 && Y == 1) return 27;
-	if (X == 3 && Y == -2) return 26;
-	return Variation.RandRange(16, 21);
+	if (Corners == 15) return Layout.Trail[Variation.RandRange(0, Layout.Trail.Num() - 1)];
+	for (const FLeakGroundLandmark& Landmark : Layout.Landmarks)
+		if (Landmark.Cell == FIntPoint(X, Y)) return Landmark.Tile;
+	return Layout.Forest[Variation.RandRange(0, Layout.Forest.Num() - 1)];
 }
 
 FIntPoint TreeCell(const ULeakMapConfig& Map, const FVector& P)
@@ -43,7 +43,7 @@ FIntPoint TreeCell(const ULeakMapConfig& Map, const FVector& P)
 		FMath::FloorToInt((-P.X + Map.TileCm * 0.5) / TreeSpacing));
 }
 
-bool SampleTree(const ULeakMapConfig& Map, int32 Seed, FIntPoint Cell, FVector& Root)
+bool SampleTree(const ULeakMapConfig& Map, const FLeakGroundLayout& Layout, int32 Seed, FIntPoint Cell, FVector& Root)
 {
 	FRandomStream Random(HashCombineFast(GetTypeHash(Cell), Seed));
 	if (Map.TreeProbability <= 0. || Random.FRand() > Map.TreeProbability) return false;
@@ -52,17 +52,17 @@ bool SampleTree(const ULeakMapConfig& Map, int32 Seed, FIntPoint Cell, FVector& 
 	const double U = Cell.X * TreeSpacing + Random.FRandRange(Inset, TreeSpacing - Inset);
 	const double V = Cell.Y * TreeSpacing + Random.FRandRange(Inset, TreeSpacing - Inset);
 	Root = FVector(Map.TileCm * 0.5 - V, U - Map.TileCm * 0.5, 0.);
-	const int32 Ground = GroundTile(Map, FMath::FloorToInt(U / Map.TileCm), FMath::FloorToInt(V / Map.TileCm));
-	return Root.SizeSquared2D() > FMath::Square(Map.SpawnClearingRadius) && Ground >= 16 && Ground <= 21;
+	const int32 Ground = GroundTile(Map, Layout, FMath::FloorToInt(U / Map.TileCm), FMath::FloorToInt(V / Map.TileCm));
+	return Root.SizeSquared2D() > FMath::Square(Map.SpawnClearingRadius) && Layout.Forest.Contains(Ground);
 }
 
 // Small insets or large actors can touch a tree rooted in an adjacent cell.
-bool FindBlockingTree(const ULeakMapConfig& Map, int32 Seed, const FVector& Start, const FVector& End,
+bool FindBlockingTree(const ULeakMapConfig& Map, const FLeakGroundLayout& Layout, int32 Seed, const FVector& Start, const FVector& End,
 	double Radius, FVector& Root)
 {
 	const double Inset = FMath::Clamp(Map.TreeInset, 0., Map.TileCm * Map.TreeCellTiles * 0.5);
 	if (Inset >= Radius + FVector::Dist2D(Start, End))
-		return SampleTree(Map, Seed, TreeCell(Map, End), Root);
+		return SampleTree(Map, Layout, Seed, TreeCell(Map, End), Root);
 
 	const FVector Pad(Radius, Radius, 0.);
 	const FVector Lo = Start.ComponentMin(End) - Pad;
@@ -75,7 +75,7 @@ bool FindBlockingTree(const ULeakMapConfig& Map, int32 Seed, const FVector& Star
 		for (int32 X = Min.X; X <= Max.X; ++X)
 		{
 			FVector Candidate;
-			if (!SampleTree(Map, Seed, FIntPoint(X, Y), Candidate)) continue;
+			if (!SampleTree(Map, Layout, Seed, FIntPoint(X, Y), Candidate)) continue;
 			Candidate.Z = Start.Z;
 			const FVector Closest = Start.Equals(End) ? Start : FMath::ClosestPointOnSegment(Candidate, Start, End);
 			const double Distance = FVector::DistSquared2D(Candidate, Start);
@@ -89,6 +89,17 @@ bool FindBlockingTree(const ULeakMapConfig& Map, int32 Seed, const FVector& Star
 	return Nearest < TNumericLimits<double>::Max();
 }
 
+bool FitsTileSet(const UPaperTileSet* Tiles, const FLeakGroundLayout* Layout)
+{
+	if (!Tiles || !Layout || Layout->TilePixels <= 0 || Tiles->GetTileSize() != FIntPoint(Layout->TilePixels, Layout->TilePixels)
+		|| Layout->Edges.Num() != 14 || Layout->Forest.IsEmpty() || Layout->Trail.IsEmpty()) return false;
+	const int32 Count = Tiles->GetTileCount();
+	auto Outside = [Count](int32 Tile) { return Tile < 0 || Tile >= Count; };
+	return !Layout->Edges.ContainsByPredicate(Outside) && !Layout->Forest.ContainsByPredicate(Outside)
+		&& !Layout->Trail.ContainsByPredicate(Outside)
+		&& !Layout->Landmarks.ContainsByPredicate([&](const FLeakGroundLandmark& Entry) { return Outside(Entry.Tile); });
+}
+
 FIntPoint GroundChunk(const ULeakMapConfig& Map, const FVector& World)
 {
 	// Tile (0, 0) is centred on the origin. Columns follow +Y and rows follow -X.
@@ -99,7 +110,7 @@ FIntPoint GroundChunk(const ULeakMapConfig& Map, const FVector& World)
 
 bool ULeakSnowfieldComponent::HasGround() const
 {
-	return Tiles && Tiles->GetTileCount() == 32 && Tiles->GetTileSize() == FIntPoint(128, 128);
+	return Tiles && Layout;
 }
 
 void ULeakSnowfieldComponent::BeginPlay()
@@ -111,7 +122,8 @@ void ULeakSnowfieldComponent::BeginPlay()
 		TEXT("Check Themes, TileCm, ChunkSide and TreeCellTiles in DefaultLeakMaps.ini"))) return;
 	MapIndex = FMath::Clamp(Map.DefaultMapIndex, 0, Map.Themes.Num() - 1);
 	Tiles = LoadObject<UPaperTileSet>(nullptr, *Map.Themes[MapIndex].GroundPath);
-	if (!HasGround()) return;
+	Layout = Map.FindLayout(Map.Themes[MapIndex].Layout);
+	if (!FitsTileSet(Tiles, Layout)) { Layout = nullptr; return; }
 	auto* Texture = LoadObject<UTexture2D>(nullptr, *Map.Themes[MapIndex].SceneryPath);
 	auto* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Paper2D/MaskedUnlitSpriteMaterial.MaskedUnlitSpriteMaterial"));
 	if (!Texture || !Material) return;
@@ -142,7 +154,7 @@ void ULeakSnowfieldComponent::DrawTrees(const FIntRect& Chunks)
 		for (int32 X = FMath::FloorToInt(Chunks.Min.X * CellsPerChunk); X < Chunks.Max.X * CellsPerChunk; ++X)
 		{
 			FVector Root;
-			if (!SampleTree(Map, ForestSeed, FIntPoint(X, Y), Root)) continue;
+			if (!SampleTree(Map, *Layout, ForestSeed, FIntPoint(X, Y), Root)) continue;
 			FRandomStream Appearance(HashCombineFast(ForestSeed, GetTypeHash(FIntPoint(X, Y))));
 			const int32 Variant = Appearance.RandRange(0, TreeVariantCount - 1);
 			const double U0 = double(Variant) / TreeVariantCount;
@@ -181,16 +193,23 @@ FString ULeakSnowfieldComponent::NextMapName() const
 
 bool ULeakSnowfieldComponent::SwitchMap()
 {
+	return SelectMap(NextMapIndex());
+}
+
+bool ULeakSnowfieldComponent::SelectMap(int32 Next)
+{
 	const auto& Themes = ULeakMapConfig::Get().Themes;
-	const int32 Next = NextMapIndex();
 	if (!Themes.IsValidIndex(Next)) return false;
+	if (Next == MapIndex) return HasGround();
 	auto* NextTiles = LoadObject<UPaperTileSet>(nullptr, *Themes[Next].GroundPath);
 	auto* Texture = LoadObject<UTexture2D>(nullptr, *Themes[Next].SceneryPath);
 	auto* Material = Trees ? Cast<UMaterialInstanceDynamic>(Trees->GetMaterial(0)) : nullptr;
-	if (!NextTiles || NextTiles->GetTileCount() != 32 || NextTiles->GetTileSize() != FIntPoint(128, 128)
+	const auto* NextLayout = ULeakMapConfig::Get().FindLayout(Themes[Next].Layout);
+	if (!FitsTileSet(NextTiles, NextLayout)
 		|| !Texture || !Material) return false;
 
 	Tiles = NextTiles;
+	Layout = NextLayout;
 	MapIndex = Next;
 	Material->SetTextureParameterValue(TEXT("SpriteTexture"), Texture);
 	TreeVariantCount = FMath::Max(1, Texture->GetSizeX() / FMath::Max(1, Texture->GetSizeY()));
@@ -211,7 +230,7 @@ FVector ULeakSnowfieldComponent::MoveAroundTrees(FVector Start, FVector Delta, d
 	{
 		const FVector End = Start + Step;
 		FVector Root;
-		if (FindBlockingTree(Map, ForestSeed, Start, End, Radius, Root))
+		if (FindBlockingTree(Map, *Layout, ForestSeed, Start, End, Radius, Root))
 		{
 			Root.Z = Start.Z;
 			const FVector Closest = Step.IsNearlyZero() ? Start : FMath::ClosestPointOnSegment(Root, Start, End);
@@ -299,8 +318,6 @@ void ULeakSnowfieldComponent::UpdateView(const APlayerController& Controller, co
 				Chunk->SetCanEverAffectNavigation(false);
 				Chunk->SetCastShadow(false);
 				GetOwner()->AddInstanceComponent(Chunk);
-				const int32 Pixels = Tiles->GetTileSize().X;
-				Chunk->CreateNewTileMap(Map.ChunkSide, Map.ChunkSide, Pixels, Pixels, Pixels / Map.TileCm);
 			}
 			else Chunk = SpareChunks.Pop();
 			FillChunk(*Chunk, Coordinates);
@@ -314,6 +331,10 @@ void ULeakSnowfieldComponent::UpdateView(const APlayerController& Controller, co
 void ULeakSnowfieldComponent::FillChunk(UPaperTileMapComponent& Chunk, FIntPoint Coordinates)
 {
 	const auto& Map = ULeakMapConfig::Get();
+	const int32 Pixels = Layout->TilePixels;
+	if (!Chunk.TileMap || Chunk.TileMap->TileLayers.IsEmpty() || Chunk.TileMap->TileWidth != Pixels
+		|| Chunk.TileMap->MapWidth != Map.ChunkSide || Chunk.TileMap->MapHeight != Map.ChunkSide)
+		Chunk.CreateNewTileMap(Map.ChunkSide, Map.ChunkSide, Pixels, Pixels, Pixels / Map.TileCm);
 	const FIntPoint First = Coordinates * Map.ChunkSide;
 	Chunk.SetRelativeLocation(FVector(-First.Y * Map.TileCm, First.X * Map.TileCm, Map.GroundZ));
 	auto* Layer = Chunk.TileMap->TileLayers[0].Get();
@@ -323,7 +344,7 @@ void ULeakSnowfieldComponent::FillChunk(UPaperTileMapComponent& Chunk, FIntPoint
 	{
 		for (int32 X = 0; X < Map.ChunkSide; ++X)
 		{
-			Tile.PackedTileIndex = GroundTile(Map, First.X + X, First.Y + Y);
+			Tile.PackedTileIndex = GroundTile(Map, *Layout, First.X + X, First.Y + Y);
 			Layer->SetCell(X, Y, Tile);
 		}
 	}

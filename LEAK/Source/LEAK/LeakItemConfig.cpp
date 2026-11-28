@@ -5,17 +5,20 @@ const ULeakItemConfig& ULeakItemConfig::Get()
 	return *GetDefault<ULeakItemConfig>();
 }
 
-const FLeakItemArt& ULeakItemConfig::Item(ELeakUpgrade Id) const
+const FLeakItemArt& ULeakItemConfig::Item(FName Id) const
 {
 	const auto* Art = Items.FindByPredicate([Id](const FLeakItemArt& Row) { return Row.Id == Id; });
 	if (!Art)
-		UE_LOG(LogTemp, Fatal, TEXT("Missing item %d in DefaultLeakItems.ini"), int32(Id));
+		UE_LOG(LogTemp, Fatal, TEXT("Missing item %s in DefaultLeakItems.ini"), *Id.ToString());
 	return *Art;
 }
 
 int32 ULeakItemConfig::MaxRank(const FLeakPoolEntry& Entry) const
 {
-	switch (Item(Entry.Id).Effect)
+	const auto& Definition = Item(Entry.Id);
+	if (!Definition.WeaponRanks.IsEmpty() && Definition.Effect == ELeakItemEffect::None)
+		return Definition.WeaponRanks.Num();
+	switch (Definition.Effect)
 	{
 	case ELeakItemEffect::Sword: return SwordRanks.Num();
 	case ELeakItemEffect::Altar: return AltarRanks.Num();

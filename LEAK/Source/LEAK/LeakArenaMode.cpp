@@ -1,6 +1,7 @@
 #include "LeakArenaMode.h"
 
 #include "LeakArenaWidget.h"
+#include "LeakVisualConfig.h"
 #include "LeakSnowfieldComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
@@ -21,6 +22,8 @@
 #include "Misc/PackageName.h"
 #include "ProceduralMeshComponent.h"
 #include "SceneView.h"
+#include "Sound/SoundBase.h"
+#include "Sound/SoundAttenuation.h"
 #include "SpineAtlasAsset.h"
 #include "SpineSkeletonAnimationComponent.h"
 #include "SpineSkeletonRendererComponent.h"
@@ -31,10 +34,14 @@ namespace
 {
 constexpr double CombatStep = 1. / 60.;
 constexpr double SlugSkeletonScale = 0.5;
-// The engine plane is 100 cm square. X is ground depth, Y is screen width.
-const FVector TalulahShadowScale(0.35, 0.66, 1.);
+const FVector2D OperatorShadowSize(32., 80.);
 const FVector TalulahFootAnchor(0., 0., -50.);
-const FVector SlugShadowScale(0.23, 0.42, 1.);
+
+FVector ShadowPlaneScale(const FVector2D& Size)
+{
+	// The engine plane is 100 cm square.
+	return FVector(Size.X / 100., Size.Y / 100., 1.);
+}
 
 // Entry distance along this step's segment into a target's circular hit area.
 bool ShotEntry(const FVector& Offset, const FVector& Direction, double Travel, double& Entry)
@@ -91,7 +98,7 @@ UMaterialInterface* MakeRecordMaterial(UObject* Owner, UMaterialInterface* Base)
 UMaterialInterface* MakeShadowMaterial(UObject* Owner, UMaterialInterface* Base)
 {
 	if (!Base) return nullptr;
-	constexpr int32 Size = 48;
+	constexpr int32 Size = 96;
 	TArray<FColor> Pixels;
 	Pixels.Reserve(Size * Size);
 	for (int32 Y = 0; Y < Size; ++Y)
@@ -100,11 +107,17 @@ UMaterialInterface* MakeShadowMaterial(UObject* Owner, UMaterialInterface* Base)
 		{
 			const float U = (2.f * X + 1.f) / Size - 1.f;
 			const float V = (2.f * Y + 1.f) / Size - 1.f;
-			const float Weight = FMath::Max(0.f, 1.f - U * U - V * V);
-			Pixels.Emplace(32, 42, 55, uint8(92.f * Weight * Weight));
+			// Keep the contact core underfoot and let the softer outer shadow fall slightly to one side.
+			const float CoreRadius = FMath::Sqrt(U * U + V * V);
+			const float OuterRadius = FMath::Sqrt(FMath::Square((U - 0.06f) / 0.92f)
+				+ FMath::Square((V + 0.08f) / 0.90f));
+			const float Core = 0.38f * (1.f - FMath::SmoothStep(0.25f, 0.66f, CoreRadius));
+			const float Outer = 0.27f * (1.f - FMath::SmoothStep(0.46f, 1.f, OuterRadius));
+			const float Alpha = Core + (1.f - Core) * Outer;
+			Pixels.Emplace(24, 28, 39, uint8(FMath::RoundToInt(255.f * Alpha)));
 		}
 	}
-	return MakeSpriteMaterial(Owner, Base, Size, Size, Pixels);
+	return MakeSpriteMaterial(Owner, Base, Size, Size, Pixels, TF_Bilinear);
 }
 
 UStaticMeshComponent* CreateContactShadow(USceneComponent* Parent, UStaticMesh* Plane,
@@ -143,10 +156,10 @@ ALeakArenaPawn::ALeakArenaPawn()
 
 	UCameraComponent* Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("ArenaCamera"));
 	Camera->SetupAttachment(Body);
-	Camera->SetRelativeLocation(FVector(-900, 0, 1700));
-	Camera->SetRelativeRotation(FRotator(-62, 0, 0));
+	Camera->SetRelativeLocation(ULeakArenaConfig::Get().CameraOffset);
+	Camera->SetRelativeRotation(ULeakArenaConfig::Get().CameraRotation);
 	Camera->ProjectionMode = ECameraProjectionMode::Orthographic;
-	Camera->OrthoWidth = 2000.f;
+	Camera->OrthoWidth = ULeakArenaConfig::Get().CameraWidth;
 
 	Animation = CreateDefaultSubobject<USpineSkeletonAnimationComponent>(TEXT("TalulahAnimation"));
 	Sprite = CreateDefaultSubobject<USpineSkeletonRendererComponent>(TEXT("TalulahRenderer"));
@@ -164,31 +177,42 @@ ALeakArenaPawn::ALeakArenaPawn()
 void ALeakArenaPawn::BeginPlay()
 {
 	Super::BeginPlay();
-	const FSoftObjectPath SkeletonPath(ULeakArenaConfig::Get().PlayerSkeleton);
-	const FSoftObjectPath AtlasPath(ULeakArenaConfig::Get().PlayerAtlas);
+	Animation->AfterUpdateWorldTransform.AddDynamic(this, &ALeakArenaPawn::ApplyTalulahFootsteps);
+	SetOperatorRig(ULeakArenaConfig::Get().PlayerSkeleton, ULeakArenaConfig::Get().PlayerAtlas);
+}
+
+bool ALeakArenaPawn::SetOperatorRig(const FString& Skeleton, const FString& Atlas)
+{
+	const FSoftObjectPath SkeletonPath(Skeleton);
+	const FSoftObjectPath AtlasPath(Atlas);
+	StridePhase = 0.;
+	TalulahWalkWeight = 0.f;
+	Sprite->SetRelativeLocation(TalulahFootAnchor);
+	bSpineReady = false;
 	if (FPackageName::DoesPackageExist(SkeletonPath.GetLongPackageName()) && FPackageName::DoesPackageExist(AtlasPath.GetLongPackageName()))
 	{
 		Animation->SkeletonData = Cast<USpineSkeletonDataAsset>(SkeletonPath.TryLoad());
 		Animation->Atlas = Cast<USpineAtlasAsset>(AtlasPath.TryLoad());
 		bSpineReady = Animation->Atlas && Animation->Atlas->atlasPages.IsValidIndex(0)
-			&& Animation->Atlas->atlasPages[0] && Animation->HasAnimation(TEXT("Idle"));
+			&& Animation->Atlas->atlasPages[0] && Animation->HasAnimation(ULeakArenaConfig::Get().IdleClip);
 	}
+	Body->SetVisibility(!bSpineReady, false);
 	Animation->SetComponentTickEnabled(bSpineReady);
 	Sprite->SetComponentTickEnabled(bSpineReady);
 	if (bSpineReady)
 	{
-		Body->SetVisibility(false, false);
 		if (AGameModeBase* Mode = GetWorld()->GetAuthGameMode())
 			Animation->AddTickPrerequisiteActor(Mode);
-		Animation->SetAnimation(0, TEXT("Idle"), true);
+		Animation->SetAnimation(0, ULeakArenaConfig::Get().IdleClip, true);
 	}
+	return bSpineReady;
 }
 
 void ALeakArenaPawn::Move(const FVector& Direction, double Step)
 {
 	SlashFacingRemaining = FMath::Max(0., SlashFacingRemaining - Step);
 	const FVector Before = GetActorLocation();
-	const FVector Travel = Direction * ULeakArenaConfig::Get().MoveSpeed * Step;
+	const FVector Travel = Direction * (Combat->UsesFireWaves() ? ULeakArenaConfig::Get().MoveSpeed : Combat->Operator->Speed) * Step;
 	const auto* Mode = GetWorld()->GetAuthGameMode<ALeakArenaMode>();
 	const auto* Field = Mode ? Mode->GetSnowfield() : nullptr;
 	const FVector Position = Field ? Field->MoveAroundTrees(Before, Travel, ULeakArenaConfig::Get().PlayerBodyRadius, false) : Before + Travel;
@@ -197,15 +221,64 @@ void ALeakArenaPawn::Move(const FVector& Direction, double Step)
 	if (bSpineReady)
 	{
 		MovementScaleX = SpriteScaleForDirection(Position - Before, MovementScaleX);
-		if (!Combat->IsCasting() && SlashFacingRemaining <= 0.) Animation->SetScaleX(MovementScaleX);
-		// The operator's combat rig has no walk clip. Keep the sword pose and lift the sprite with each step.
-		StridePhase = bMoving && !Combat->IsCasting() ? FMath::Fmod(StridePhase + LastStepDisplacement.Size() / 110., 1.) : 0.;
-		const double Lift = 1.5 * (1. - FMath::Cos(2. * UE_PI * StridePhase));
-		Sprite->SetRelativeLocation(TalulahFootAnchor + FVector::UpVector * Lift);
+		const bool bCastPose = Combat->UsesFireWaves() && Combat->IsCasting();
+		if (!bCastPose && SlashFacingRemaining <= 0.) Animation->SetScaleX(MovementScaleX);
+		if (Combat->UsesFireWaves())
+		{
+			TalulahWalkWeight = FMath::FInterpConstantTo(TalulahWalkWeight, bMoving ? 1.f : 0.f, float(Step), 8.f);
+			if (bMoving)
+			{
+				// Step backward when moving away from the direction of a slash or cast.
+				const double Sign = Animation->GetScaleX() * MovementScaleX < 0.f ? -1. : 1.;
+				constexpr double StrideLength = 240.;
+				StridePhase = FMath::Fmod(StridePhase + Sign * LastStepDisplacement.Size2D() / StrideLength, 1.);
+			}
+		}
+		else
+		{
+			StridePhase = bMoving ? FMath::Fmod(StridePhase + LastStepDisplacement.Size() / 110., 1.) : 0.;
+			const double Lift = 1.5 * (1. - FMath::Cos(2. * UE_PI * StridePhase));
+			Sprite->SetRelativeLocation(TalulahFootAnchor + FVector::UpVector * Lift);
+		}
 	}
 	if (Direction.IsNearlyZero()) return;
 	Facing = Direction;
 	SetActorLocation(Position);
+}
+
+void ALeakArenaPawn::ApplyTalulahFootsteps(USpineSkeletonComponent* Component)
+{
+	if (TalulahWalkWeight <= 0.f) return;
+	spine::Skeleton* Skeleton = Component->GetSkeleton();
+	auto* LeftLeg = Skeleton->findIkConstraint("F_Shoes_L");
+	auto* RightLeg = Skeleton->findIkConstraint("F_Shoes_R");
+	if (!LeftLeg || !RightLeg) return;
+
+	spine::Bone* Feet[] = { LeftLeg->getTarget(), RightLeg->getTarget() };
+	const FVector2f ClipFeet[] = {
+		{ Feet[0]->getX(), Feet[0]->getY() },
+		{ Feet[1]->getX(), Feet[1]->getY() }
+	};
+	const float MidX = (ClipFeet[0].X + ClipFeet[1].X) * 0.5f;
+	const float Angle = float(2. * UE_PI * StridePhase);
+	float Swing, Lift;
+	FMath::SinCos(&Swing, &Lift, Angle);
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const float Sign = Side == 0 ? 1.f : -1.f;
+		// Narrow the combat stance and raise only the foot swinging forward.
+		const float WalkX = FMath::Lerp(ClipFeet[Side].X, MidX, 0.65f) + Sign * 36.f * Swing;
+		const float FootLift = FMath::Max(0.f, Sign * Lift);
+		Feet[Side]->setX(FMath::Lerp(ClipFeet[Side].X, WalkX, TalulahWalkWeight));
+		Feet[Side]->setY(ClipFeet[Side].Y + 24.f * FootLift * FootLift * TalulahWalkWeight);
+	}
+	Skeleton->updateWorldTransform();
+	// The renderer reads the solved world pose. Return local inputs to the clip for the next tick.
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		Feet[Side]->setX(ClipFeet[Side].X);
+		Feet[Side]->setY(ClipFeet[Side].Y);
+	}
 }
 
 void ALeakArenaPawn::InterpolateMovement(double Alpha)
@@ -224,7 +297,7 @@ FVector ALeakArenaPawn::SkillMarkerLocation() const
 
 void ALeakArenaPawn::AddContactShadow(UStaticMesh* Plane, UMaterialInterface* Material)
 {
-	CreateContactShadow(Body, Plane, Material, TalulahShadowScale, Sprite->GetRelativeLocation());
+	CreateContactShadow(Body, Plane, Material, ShadowPlaneScale(OperatorShadowSize), TalulahFootAnchor);
 }
 
 float ALeakArenaPawn::SpriteScaleForDirection(const FVector& Direction, float PreviousScale) const
@@ -239,8 +312,8 @@ void ALeakArenaPawn::PlaySlash(const FVector& Direction)
 {
 	if (!bSpineReady) return;
 	Animation->SetScaleX(SpriteScaleForDirection(Direction, MovementScaleX));
-	SlashFacingRemaining = Animation->GetAnimationDuration(TEXT("Attack"));
-	Animation->SetAnimation(1, TEXT("Attack"), false);
+	SlashFacingRemaining = Animation->GetAnimationDuration(ULeakArenaConfig::Get().AttackClip);
+	Animation->SetAnimation(1, ULeakArenaConfig::Get().AttackClip, false);
 	Animation->AddEmptyAnimation(1, 0.1f, 0.f);
 }
 
@@ -252,9 +325,9 @@ void ALeakArenaPawn::PlayCastAnimation(double Duration)
 	Animation->SetScaleX(SpriteScaleForDirection(Combat->CastDirection, MovementScaleX));
 	Sprite->SetRelativeLocation(TalulahFootAnchor);
 
-	const FString Begin = TEXT("Skill_3_Begin");
-	const FString Loop = TEXT("Skill_3_Loop");
-	const FString End = TEXT("Skill_3_End");
+	const FString Begin = ULeakArenaConfig::Get().CastBeginClip;
+	const FString Loop = ULeakArenaConfig::Get().CastLoopClip;
+	const FString End = ULeakArenaConfig::Get().CastEndClip;
 	if (!Animation->HasAnimation(Begin) || !Animation->HasAnimation(Loop) || !Animation->HasAnimation(End)) return;
 	const float BeginTime = Animation->GetAnimationDuration(Begin);
 	const float EndTime = Animation->GetAnimationDuration(End);
@@ -263,7 +336,7 @@ void ALeakArenaPawn::PlayCastAnimation(double Duration)
 	Animation->SetAnimation(0, Begin, false);
 	Animation->AddAnimation(0, Loop, true, BeginTime);
 	Animation->AddAnimation(0, End, false, LoopTime);
-	Animation->AddAnimation(0, TEXT("Idle"), true, EndTime);
+	Animation->AddAnimation(0, ULeakArenaConfig::Get().IdleClip, true, EndTime);
 }
 
 void ALeakArenaPawn::UpdateHurtTint(double Now)
@@ -281,9 +354,10 @@ void ALeakArenaPawn::SetRunAnimationState(ELeakRunState State)
 	Animation->SetAutoPlay(State == ELeakRunState::Combat || State == ELeakRunState::Defeat);
 	if (State == ELeakRunState::Defeat)
 	{
+		TalulahWalkWeight = 0.f;
 		Sprite->SetRelativeLocation(TalulahFootAnchor);
 		Animation->ClearTrack(1);
-		Animation->SetAnimation(0, TEXT("Die"), false);
+		Animation->SetAnimation(0, ULeakArenaConfig::Get().DeathClip, false);
 	}
 }
 
@@ -317,13 +391,28 @@ ALeakArenaMode::ALeakArenaMode()
 void ALeakArenaMode::BeginPlay()
 {
 	Super::BeginPlay();
+	if (GetWorld()->AllowAudioPlayback())
+	{
+		for (const FLeakSoundSettings& Settings : GetDefault<ULeakAudioConfig>()->Sounds)
+		{
+			FLeakSoundPlayback& Playback = ArenaSounds.FindOrAdd(Settings.Event);
+			SoundTriggers.AddUnique(Settings.Trigger.IsNone() ? Settings.Event : Settings.Trigger, Settings.Event);
+			Playback.RequiredItem = Settings.RequiredItem;
+			Playback.MinLevel = Settings.MinLevel;
+			Playback.bSpatial = Settings.bSpatial;
+			Playback.Attenuation = Settings.bSpatial ? Settings.Attenuation.LoadSynchronous() : nullptr;
+			Playback.Pitch = FMath::Max(0.01f, Settings.Pitch);
+			Playback.Volume = FMath::Max(0.f, Settings.Volume);
+			Playback.MinInterval = FMath::Max(0., Settings.MinInterval);
+			Playback.Sound = Playback.Volume > 0.f ? Settings.Asset.LoadSynchronous() : nullptr;
+		}
+	}
 	SupplyRandom.GenerateNewSeed();
 	RecordMesh->SetMaterial(0, MakeRecordMaterial(this, ShadowMaterial));
 	AttackMesh->SetMaterial(0, MakeSpriteMaterial(this, ShadowMaterial, 1, 1, {FColor::White}));
 	ShadowMaterial = MakeShadowMaterial(this, ShadowMaterial);
-	for (ELeakEnemy Kind : {ELeakEnemy::Slug, ELeakEnemy::Hound, ELeakEnemy::Defender})
+	for (const FLeakEnemyStats& Enemy : ULeakArenaConfig::Get().Enemies)
 	{
-		const auto& Enemy = ULeakArenaConfig::Get().Enemy(Kind);
 		const FString& Path = Enemy.Skeleton;
 		const FString Asset = FPackageName::GetShortName(Path);
 		const FString ObjectPath = FString(Path) + TEXT(".") + Asset;
@@ -401,15 +490,22 @@ void ALeakArenaMode::Tick(float DeltaSeconds)
 			Widget->AddToViewport();
 		}
 		ChangeState(ELeakRunState::SelectMode);
+		const int32 RequestedStage = UGameplayStatics::GetIntOption(OptionsString, TEXT("Stage"), INDEX_NONE);
+		if (RequestedStage != INDEX_NONE) SelectStage(RequestedStage);
+		const FName RequestedOperator(*UGameplayStatics::ParseOption(OptionsString, TEXT("Operator")));
+		if (ULeakOperatorConfig::Get().Find(RequestedOperator)) SelectedOperator = RequestedOperator;
 		const FString Requested = UGameplayStatics::ParseOption(OptionsString, TEXT("Run"));
-		if (!Widget || Requested == TEXT("Full") || Requested == TEXT("Slice"))
-			StartRun(Requested == TEXT("Full"));
+		const auto& Runs = ULeakRunConfig::Get();
+		const FName RequestedId(*Requested);
+		if (Runs.Find(RequestedId)) StartRun(RequestedId);
+		else if (!Widget) StartRun(Runs.DefaultMode);
 	}
 	if (RunState == ELeakRunState::Combat)
 	{
+		const auto& Controls = ULeakArenaConfig::Get();
 		bHasSpawnView = UpdateSpawnView(*Controller, *Pawn);
 #if !UE_BUILD_SHIPPING
-		if (Widget && Controller->WasInputKeyJustPressed(EKeys::T))
+		if (Widget && Controller->WasInputKeyJustPressed(Controls.DeveloperKey))
 		{
 			bDeveloperPanelOpen = !bDeveloperPanelOpen;
 			UpdateInputMode();
@@ -417,8 +513,8 @@ void ALeakArenaMode::Tick(float DeltaSeconds)
 		if (bHasSpawnView && PendingDeveloperSpawns > 0) SpawnDeveloperBatch();
 #endif
 		const FVector LocalInput = FVector(
-			int32(Controller->IsInputKeyDown(EKeys::W)) - int32(Controller->IsInputKeyDown(EKeys::S)),
-			int32(Controller->IsInputKeyDown(EKeys::D)) - int32(Controller->IsInputKeyDown(EKeys::A)), 0).GetSafeNormal();
+			int32(Controller->IsInputKeyDown(Controls.ForwardKey)) - int32(Controller->IsInputKeyDown(Controls.BackKey)),
+			int32(Controller->IsInputKeyDown(Controls.RightKey)) - int32(Controller->IsInputKeyDown(Controls.LeftKey)), 0).GetSafeNormal();
 		FVector ViewLocation;
 		FRotator ViewRotation;
 		Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
@@ -426,7 +522,7 @@ void ALeakArenaMode::Tick(float DeltaSeconds)
 		SlugSpriteRotation = FRotationMatrix::MakeFromXZ(
 			CameraAxes.GetUnitAxis(EAxis::Y), CameraAxes.GetUnitAxis(EAxis::Z)).ToQuat();
 		const FVector Movement = FRotator(0., ViewRotation.Yaw, 0.).RotateVector(LocalInput);
-		bRequestedCast |= Controller->WasInputKeyJustPressed(EKeys::SpaceBar);
+		bRequestedCast |= Controller->WasInputKeyJustPressed(Controls.CastKey);
 		const double PreviousTime = Elapsed;
 		Remainder += DeltaSeconds;
 		while (Remainder >= CombatStep && RunState == ELeakRunState::Combat)
@@ -448,9 +544,45 @@ void ALeakArenaMode::Tick(float DeltaSeconds)
 	if (Widget) Widget->Refresh(*this, *Pawn->Combat);
 }
 
+void ALeakArenaMode::PlayArenaSound(FName Event, TOptional<FVector> Origin)
+{
+	const auto* Pawn = Cast<ALeakArenaPawn>(UGameplayStatics::GetPlayerPawn(this, 0));
+	for (auto It = SoundTriggers.CreateConstKeyIterator(Event); It; ++It)
+	{
+		auto& Cue = ArenaSounds.FindChecked(It.Value());
+		if (Pawn && Pawn->Combat->Level < Cue.MinLevel) continue;
+		if (!Cue.RequiredItem.IsNone() && (!Pawn || !Pawn->Combat->Loadout.Has(Cue.RequiredItem))) continue;
+		PlaySoundCue(Cue, Pawn, Origin);
+	}
+}
+
+void ALeakArenaMode::PlaySoundCue(FLeakSoundPlayback& Cue, const ALeakArenaPawn* Pawn, TOptional<FVector> Origin)
+{
+	if (!Cue.Sound) return;
+	// Fixed-step catch-up can resolve several attacks or pickups within one audio frame.
+	const double Now = GetWorld()->GetRealTimeSeconds();
+	if (Now < Cue.NextPlayTime) return;
+	Cue.NextPlayTime = Now + Cue.MinInterval;
+	if (Cue.bSpatial)
+	{
+		const FVector Location = Origin.Get(Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector);
+		UGameplayStatics::PlaySoundAtLocation(this, Cue.Sound, Location, FRotator::ZeroRotator,
+			Cue.Volume, Cue.Pitch, 0.f, Cue.Attenuation);
+	}
+	else UGameplayStatics::PlaySound2D(this, Cue.Sound, Cue.Volume, Cue.Pitch);
+}
+
 void ALeakArenaMode::ChangeState(ELeakRunState NewState)
 {
 	RunState = NewState;
+	switch (NewState)
+	{
+	case ELeakRunState::Supply: PlayArenaSound(TEXT("Supply")); break;
+	case ELeakRunState::Chest: PlayArenaSound(TEXT("Chest")); break;
+	case ELeakRunState::Victory: PlayArenaSound(TEXT("Victory")); break;
+	case ELeakRunState::Defeat: PlayArenaSound(TEXT("Defeat")); break;
+	default: break;
+	}
 	Remainder = 0.;
 	bRequestedCast = false;
 	APlayerController* Controller = GetWorld()->GetFirstPlayerController();
@@ -477,18 +609,38 @@ void ALeakArenaMode::UpdateInputMode()
 	else Controller->SetInputMode(FInputModeGameOnly());
 }
 
-void ALeakArenaMode::StartRun(bool bFull)
+bool ALeakArenaMode::SelectStage(int32 MapIndex)
 {
-	if (RunState != ELeakRunState::SelectMode) return;
+	return RunState == ELeakRunState::SelectMode && Snowfield->SelectMap(MapIndex);
+}
+
+bool ALeakArenaMode::StartRun(FName ModeId)
+{
+	if (RunState != ELeakRunState::SelectMode) return false;
 	ALeakArenaPawn* Pawn = Cast<ALeakArenaPawn>(UGameplayStatics::GetPlayerPawn(this, 0));
-	if (!Pawn) return;
-	if (!LeakRunRules(bFull).IsPlayable()) return;
-	bFullRun = bFull;
-	Pawn->Combat->Loadout.Initialize(Rules().Slots, Rules().StartingItems, bFull ? ULeakItemConfig::Get().FullDamageBonusPercent : ULeakItemConfig::Get().SliceDamageBonusPercent);
+	if (!Pawn) return false;
+	const FLeakRunRules* Selected = ULeakRunConfig::Get().Find(ModeId);
+	const auto* Operator = ULeakOperatorConfig::Get().Find(SelectedOperator);
+	if (!Selected || !Selected->IsPlayable() || !Operator) return false;
+	if (!Operator->IsTalulah())
+	{
+		const FString Object = Operator->Rig + TEXT(".") + FPackageName::GetShortName(Operator->Rig);
+		const FString Atlas = Operator->Rig + TEXT("_Atlas.") + FPackageName::GetShortName(Operator->Rig) + TEXT("_Atlas");
+		if (Operator->Ranks.IsEmpty() || !Pawn->SetOperatorRig(Object, Atlas)) return false;
+	}
+	else Pawn->SetOperatorRig(ULeakArenaConfig::Get().PlayerSkeleton, ULeakArenaConfig::Get().PlayerAtlas);
+	Pawn->Combat->Operator = Operator;
+	Pawn->Combat->MaxHealth = Operator->IsTalulah() ? ULeakArenaConfig::Get().PlayerHealth : Operator->Health;
+	Pawn->Combat->Health = Pawn->Combat->MaxHealth;
+	Pawn->Combat->SkillReadyAt = Operator->Skill().InitialCooldown;
+	ActiveRules = Selected;
+	Pawn->Combat->Loadout.Initialize(Rules().Slots, Rules().StartingItems, Rules().DamageBonusPercent, Operator->Weapon);
 	NextElite = Rules().FirstEliteTime;
 	NextSpawn = Wave().Start;
 	Pawn->Combat->InitializeStartingEffects();
-	if (bFullRun)
+	for (const FLeakItemArt& Item : ULeakItemConfig::Get().Items)
+		if (Pawn->Combat->Loadout.Has(Item.Id)) EquipWeaponPattern(*Pawn, Item.Id);
+	if (Rules().bSeeded)
 	{
 		Seed = UGameplayStatics::GetIntOption(OptionsString, TEXT("Seed"), ULeakArenaConfig::Get().DefaultSeed);
 		SupplyRandom.Initialize(Seed);
@@ -496,8 +648,14 @@ void ALeakArenaMode::StartRun(bool bFull)
 		Snowfield->SetRunSeed(Seed);
 		UE_LOG(LogTemp, Display, TEXT("LEAK Run seed=%d duration=%.0f"), Seed, Duration());
 	}
+	else
+	{
+		SpawnRandom.GenerateNewSeed();
+	}
 	++RewardRevision;
 	ChangeState(ELeakRunState::Combat);
+	PlayArenaSound(TEXT("Deploy"));
+	return true;
 }
 
 void ALeakArenaMode::CheckSupply(const ULeakCombatComponent& Combat)
@@ -506,8 +664,11 @@ void ALeakArenaMode::CheckSupply(const ULeakCombatComponent& Combat)
 	if (Combat.Level == 1)
 	{
 		Offers.Reset();
-		for (ELeakUpgrade Item : Rules().FirstOffer)
+		for (FName Entry : Rules().FirstOffer)
+		{
+			const FName Item = Combat.Operator ? Combat.Operator->ResolveItem(Entry) : Entry;
 			if (Offers.Num() < ULeakItemConfig::Get().OfferLimit() && Combat.Loadout.CanTake(Item)) Offers.AddUnique(Item);
+		}
 	}
 	if (Combat.Level != 1 || Offers.IsEmpty())
 		Offers = Combat.Loadout.Draw(!Rules().bEliteChests || ReadyLevelsWithoutChest >= ULeakItemConfig::Get().EvolutionWaitLevels, SupplyRandom);
@@ -521,31 +682,41 @@ void ALeakArenaMode::ChooseUpgrade(int32 Slot)
 	APlayerController* Controller = GetWorld()->GetFirstPlayerController();
 	ALeakArenaPawn* Pawn = Controller ? Cast<ALeakArenaPawn>(Controller->GetPawn()) : nullptr;
 	if (!Pawn) return;
-	const ELeakUpgrade Choice = Offers[Slot];
-	const TArray<ELeakUpgrade> Ready = Pawn->Combat->Loadout.Evolutions();
+	const FName Choice = Offers[Slot];
+	const TArray<FName> Ready = Pawn->Combat->Loadout.Evolutions();
 	if (!Pawn->Combat->ApplyUpgrade(Choice, Elapsed, bChest)) return;
+	EquipWeaponPattern(*Pawn, Choice);
+	PlayArenaSound(TEXT("Confirm"));
 	++RewardRevision;
 	if (bChest || Ready.IsEmpty() || Ready.Contains(Choice)) ReadyLevelsWithoutChest = 0;
 	else ++ReadyLevelsWithoutChest;
 	if (Ready.Contains(Choice) && FirstEvolution < 0.) FirstEvolution = Elapsed;
-	if (bFullRun)
-		UE_LOG(LogTemp, Display, TEXT("LEAK Reward seed=%d t=%.2f level=%d chest=%d choice=%d firstEvolution=%.2f %s"),
-			Seed, Elapsed, Pawn->Combat->Level, int32(bChest), int32(Choice), FirstEvolution, *Pawn->Combat->Loadout.Summary());
+	if (Rules().bLogRun)
+		UE_LOG(LogTemp, Display, TEXT("LEAK Reward seed=%d t=%.2f level=%d chest=%d choice=%s firstEvolution=%.2f %s"),
+			Seed, Elapsed, Pawn->Combat->Level, int32(bChest), *Choice.ToString(), FirstEvolution, *Pawn->Combat->Loadout.Summary());
 	bSupplyExhausted = !Pawn->Combat->Loadout.HasUpgrades(!Rules().bEliteChests || ReadyLevelsWithoutChest >= ULeakItemConfig::Get().EvolutionWaitLevels);
 	Offers.Reset();
 	ChangeState(ELeakRunState::Combat);
 	CheckSupply(*Pawn->Combat);
-	if (RunState == ELeakRunState::Supply) NextChoiceInput = FPlatformTime::Seconds() + 0.35;
+	if (RunState == ELeakRunState::Supply) NextChoiceInput = FPlatformTime::Seconds() + ULeakArenaConfig::Get().ChoiceDelay;
 	if (Widget) Widget->Refresh(*this, *Pawn->Combat);
 }
 
-void ALeakArenaMode::RestartRun()
+void ALeakArenaMode::RestartRun(bool bReturnToMenu)
 {
 	if (bRestarting || (RunState != ELeakRunState::Victory && RunState != ELeakRunState::Defeat)) return;
 	bRestarting = true;
 	FString Map = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
 	if (FPackageName::IsTempPackage(Map)) Map = UGameMapsSettings::GetGameDefaultMap();
-	const FString Options = bFullRun ? FString::Printf(TEXT("Run=Full?Seed=%d"), Seed) : FString(TEXT("Run=Slice"));
+	FString Options;
+	if (!bReturnToMenu)
+	{
+		Options = TEXT("Run=") + Rules().Id.ToString();
+		if (Rules().bSeeded) Options += FString::Printf(TEXT("?Seed=%d"), Seed);
+		Options += FString::Printf(TEXT("?Stage=%d"), Snowfield->CurrentMapIndex());
+	}
+	if (!Options.IsEmpty()) Options += TEXT("?");
+	Options += TEXT("Operator=") + SelectedOperator.ToString();
 	UGameplayStatics::OpenLevel(this, FName(*Map), true, Options);
 }
 
@@ -610,7 +781,7 @@ void ALeakArenaMode::SpawnGroup(FMassEntityManager& Manager)
 		{
 			const int32 Edge = Edges.IsEmpty() ? SpawnRandom.RandRange(0, 3) : Edges[Index % Edges.Num()];
 			const bool bSpawnElite = bEliteDue && Index == 0;
-			ELeakEnemy Kind = Wave().Enemy;
+			FName Kind = Wave().Enemy;
 			if (bSpawnElite) Kind = Rules().EliteEnemy;
 			else if (Wave().ReinforcementEvery > 0 && Index % Wave().ReinforcementEvery == 0) Kind = Wave().Reinforcement;
 			if (SpawnEnemyAtEdge(Manager, Edge, SpawnRandom.FRandRange(0.45f, 0.55f), Kind) && bSpawnElite)
@@ -620,15 +791,15 @@ void ALeakArenaMode::SpawnGroup(FMassEntityManager& Manager)
 		return;
 	}
 	const int32 Count = FMath::Min(Wave().Batch, Rules().EnemyLimit - LivingSlugs);
-	const int32 Edge = FMath::RandRange(0, 3);
-	const double Along = FMath::FRandRange(0.1f, 0.8f);
+	const int32 Edge = SpawnRandom.RandRange(0, 3);
+	const double Along = SpawnRandom.FRandRange(0.1f, 0.8f);
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		SpawnEnemyAtEdge(Manager, Edge, Along + 0.03 * Index, Wave().Enemy);
 	}
 }
 
-bool ALeakArenaMode::SpawnEnemyAtEdge(FMassEntityManager& Manager, int32 Edge, double Along, ELeakEnemy Kind)
+bool ALeakArenaMode::SpawnEnemyAtEdge(FMassEntityManager& Manager, int32 Edge, double Along, FName Kind)
 {
 	if (!bHasSpawnView) return false;
 	const FPlane& Plane = SpawnPlanes[Edge];
@@ -636,7 +807,9 @@ bool ALeakArenaMode::SpawnEnemyAtEdge(FMassEntityManager& Manager, int32 Edge, d
 	const FVector Outward = Plane.GetNormal().GetSafeNormal2D();
 	const double GroundSlope = FVector::DotProduct(Plane.GetNormal(), Outward);
 	if (GroundSlope <= UE_KINDA_SMALL_NUMBER) return false;
-	const double Radius = EnemyVisualRadii[int32(Kind)];
+	const int32 EnemyIndex = ULeakArenaConfig::Get().EnemyIndex(Kind);
+	if (!EnemyVisualRadii.IsValidIndex(EnemyIndex)) return false;
+	const double Radius = EnemyVisualRadii[EnemyIndex];
 	const FVector Candidate = Border + Outward * ((Radius + 80.) / GroundSlope);
 	const FVector Foot = Snowfield->MoveAroundTrees(Candidate, FVector::ZeroVector, ULeakArenaConfig::Get().Enemy(Kind).BodyRadius, false);
 	const double Clearance = Plane.PlaneDot(Foot);
@@ -683,17 +856,26 @@ void ALeakArenaMode::Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, dou
 	const FVector From = Pawn.GetActorLocation();
 	Pawn.Move(Movement, Step);
 	const FVector PlayerPosition = Pawn.GetActorLocation();
+	const int32 PreviousHeatWave = Combat.HeatWaveId;
 	Combat.AdvanceHeater(Elapsed, Step, From, PlayerPosition);
+	if (Combat.HeatWaveId != PreviousHeatWave) PlayArenaSound(TEXT("AltarPulse"), Combat.HeatCenter);
 	Combat.AdvanceBarrier(Elapsed);
 	const auto& ItemConfig = ULeakItemConfig::Get();
+	bool bCastStarted = false;
 	if (bRequestedCast)
 	{
-		if (Combat.StartCast(Elapsed, Pawn.Facing)) Pawn.PlayCastAnimation(ItemConfig.Skill.Duration);
+		if (Combat.StartCast(Elapsed, Pawn.Facing))
+		{
+			bCastStarted = true;
+			if (Combat.UsesFireWaves()) Pawn.PlayCastAnimation(ItemConfig.Skill.Duration);
+			PlayArenaSound(TEXT("SkillCast"));
+		}
 		bRequestedCast = false;
 	}
 	int32 Rays = 0;
 	if (Combat.TakeFireWave(Elapsed, Rays))
 	{
+		PlayArenaSound(TEXT("FireWave"));
 		for (int32 Ray = 0; Ray < Rays; ++Ray)
 		{
 			const double Angle = (Ray - (Rays - 1) / 2.) * ItemConfig.Skill.RayAngle;
@@ -724,6 +906,7 @@ void ALeakArenaMode::Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, dou
 	double NearestBoltSquared = bCanFire ? FMath::Square(Combat.Loadout.Ballista().Range) : 0.;
 	FVector BoltDirection = FVector::ZeroVector;
 	const float PulseDamage = Combat.WaveRadius >= 0. ? Combat.Damage(Combat.Loadout.Altar().Damage, ELeakDamage::Arts) : 0.f;
+	const double PreviousContactHit = Combat.LastContactHitTime();
 	SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
 	{
 		for (FLeakSlugFragment& Slug : Chunk.GetMutableFragmentView<FLeakSlugFragment>())
@@ -734,8 +917,8 @@ void ALeakArenaMode::Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, dou
 			const double Distance = Offset.Size2D();
 			const FVector Direction = Offset.GetSafeNormal2D();
 			const auto& Enemy = Arena.Enemy(Slug.Kind);
-			if (Distance <= Arena.ContactRadius) Combat.TakeContactHit(Elapsed, Enemy.ContactDamage);
-			else
+			if (Elapsed >= Slug.StunUntil && Distance <= Arena.ContactRadius) Combat.TakeContactHit(Elapsed, Enemy.ContactDamage);
+			else if (Elapsed >= Slug.StunUntil)
 			{
 				const double Speed = Enemy.Speed * (Elapsed < Slug.SlowUntil ? ItemConfig.SlowMultiplier : 1.);
 				const FVector Travel = Direction * FMath::Min(Speed * Step, Distance - Arena.ContactRadius + 1.);
@@ -769,32 +952,39 @@ void ALeakArenaMode::Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, dou
 			}
 		}
 	});
+	if (!Combat.UsesFireWaves()) AdvanceOperatorWeapon(Pawn, Manager, Context, bCastStarted);
 	if (!AttackDirection.IsNearlyZero())
 	{
 		Combat.NextSlash = Elapsed + Sword->Cooldown;
 		Pawn.PlaySlash(AttackDirection);
+		PlayArenaSound(TEXT("SwordSwing"));
 		SlashOrigin = PlayerPosition;
 		SlashDirection = AttackDirection;
 		SlashReach = Sword->Reach;
 		SlashHalfAngle = Sword->HalfAngle;
 		const double SlashMinimumDot = FMath::Cos(FMath::DegreesToRadians(SlashHalfAngle));
 		const float SlashDamage = Combat.Damage(Sword->Damage, ELeakDamage::Physical);
-		SlashVisibleUntil = Elapsed + SlashTrailDuration;
+		SlashVisibleUntil = Elapsed + ULeakVisualConfig::Get().SlashSeconds;
+		TOptional<FVector> SwordHitLocation;
 		SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
 		{
 			for (FLeakSlugFragment& Slug : Chunk.GetMutableFragmentView<FLeakSlugFragment>())
 			{
+				if (Slug.Health <= 0.f) continue;
 				const FVector Offset = Slug.Position - PlayerPosition;
 				if (Offset.SizeSquared2D() <= FMath::Square(SlashReach) &&
 					(Offset.IsNearlyZero(16.) || FVector::DotProduct(Offset.GetSafeNormal2D(), AttackDirection) >= SlashMinimumDot))
 				{
 					DamageSlug(Slug, SlashDamage, PlayerPosition, ELeakDamage::Physical);
+					if (!SwordHitLocation.IsSet()) SwordHitLocation = Slug.Position;
 				}
 			}
 		});
+		if (SwordHitLocation.IsSet()) PlayArenaSound(TEXT("SwordHit"), SwordHitLocation);
 	}
 	if (!BoltDirection.IsNearlyZero())
 	{
+		PlayArenaSound(TEXT("BallistaFire"));
 		const FLeakBoltStats& Stats = Combat.Loadout.Ballista();
 		const int32 Spread = Combat.Loadout.HasEffect(ELeakItemEffect::Volley) ? ItemConfig.VolleySidePairs : 0;
 		for (int32 Ray = -Spread; Ray <= Spread; ++Ray)
@@ -802,11 +992,15 @@ void ALeakArenaMode::Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, dou
 				Stats.Range, Stats.Pierce, Combat.Damage(Stats.Damage, ELeakDamage::Physical), {}});
 		Combat.NextBolt = Elapsed + Stats.Cooldown * Combat.DeviceCooldownScale();
 	}
+	if (Combat.LastContactHitTime() != PreviousContactHit && Combat.Health > 0.f)
+		PlayArenaSound(TEXT("ContactHit"));
 	DetonateEmbers(Context, Combat);
 	AdvanceBolts(Manager, Context, Step);
 	AdvanceShots(Context, Combat, Step);
+	AdvanceWeaponPatterns(Context, Pawn);
 	ResolveDeaths(Manager, Context);
 	const double PickupRadiusSquared = FMath::Square(Combat.Loadout.ExperiencePickupRadius());
+	const int32 PreviousExperience = Combat.Experience;
 	for (int32 Index = ExperienceDrops.Num() - 1; Index >= 0; --Index)
 	{
 		FLeakExperienceDrop& Drop = ExperienceDrops[Index];
@@ -822,7 +1016,8 @@ void ALeakArenaMode::Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, dou
 			Combat.OnRecordCollected(Elapsed);
 		}
 	}
-	if (bFullRun && Elapsed >= NextMinute)
+	if (Combat.Experience > PreviousExperience) PlayArenaSound(TEXT("RecordPickup"));
+	if (Rules().bLogRun && Elapsed >= NextMinute)
 	{
 		UE_LOG(LogTemp, Display, TEXT("LEAK Minute seed=%d t=%d level=%d xp=%d kills=%d firstEvolution=%.2f %s"),
 			Seed, NextMinute, Combat.Level, Combat.Experience, Kills, FirstEvolution, *Combat.Loadout.Summary());
@@ -854,10 +1049,11 @@ void ALeakArenaMode::DetonateEmbers(FMassExecutionContext& Context, ULeakCombatC
 		const double Distance = FVector::Dist2D(Ember.Position, Combat.HeatCenter);
 		if (Distance < Combat.PreviousRadius || Distance > Combat.WaveRadius) return false;
 		Centers.Add(Ember.Position);
-		Blasts.Add({Ember.Position, Elapsed + FLeakFlash::Lifetime, ItemConfig.DetonationRadius});
+		Blasts.Add({Ember.Position, Elapsed + ULeakVisualConfig::Get().FlashSeconds, ItemConfig.DetonationRadius});
 		return true;
 	});
 	if (Centers.IsEmpty()) return;
+	PlayArenaSound(TEXT("EmberDetonation"), Centers[0]);
 	const float Damage = Combat.Damage(ItemConfig.DetonationDamage, ELeakDamage::Arts);
 	SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
 	{
@@ -899,11 +1095,20 @@ void ALeakArenaMode::AdvanceBolts(FMassEntityManager& Manager, FMassExecutionCon
 			}
 		});
 		Hits.Sort([](const FHit& A, const FHit& B) { return A.Entry < B.Entry; });
+		if (!Hits.IsEmpty()) PlayArenaSound(TEXT("BallistaHit"), Bolt.Position + Bolt.Direction * Hits[0].Entry);
 		for (const FHit& Hit : Hits)
 		{
-			DamageSlug(Manager.GetFragmentDataChecked<FLeakSlugFragment>(Hit.Entity), Bolt.Damage, Bolt.Position, ELeakDamage::Physical);
+			auto& Target = Manager.GetFragmentDataChecked<FLeakSlugFragment>(Hit.Entity);
+			DamageSlug(Target, Bolt.Damage, Bolt.Position, Bolt.Type);
+			if (Bolt.Projectile == ELeakProjectile::WolfBlade) Target.FragileUntil = Elapsed + 4.;
+			if (Bolt.FollowUpArtsDamage > 0.f) DamageSlug(Target, Bolt.FollowUpArtsDamage, Bolt.Position, ELeakDamage::Arts);
+			if (Bolt.Knockback > 0. && Target.Health > 0.f)
+			{
+				const double Radius = ULeakArenaConfig::Get().Enemy(Target.Kind).BodyRadius;
+				Target.Position = Snowfield->MoveAroundTrees(Target.Position, Bolt.Direction * Bolt.Knockback, Radius, true);
+			}
 			Bolt.Hit.Add(Hit.Entity);
-			Blasts.Add({Bolt.Position + Bolt.Direction * Hit.Entry, Elapsed + FLeakFlash::Lifetime, 38., true});
+			Blasts.Add({Bolt.Position + Bolt.Direction * Hit.Entry, Elapsed + ULeakVisualConfig::Get().FlashSeconds, 38., true});
 			if (--Bolt.RemainingHits == 0) break;
 		}
 		Bolt.Position += Bolt.Direction * Travel;
@@ -934,7 +1139,8 @@ void ALeakArenaMode::AdvanceShots(FMassExecutionContext& Context, ULeakCombatCom
 		if (FirstHit <= Travel)
 		{
 			const FVector Center = Shot.Position + Shot.Direction * FirstHit;
-			Blasts.Add({Center, Elapsed + FLeakFlash::Lifetime, Skill.BlastRadius});
+			PlayArenaSound(TEXT("FireImpact"), Center);
+			Blasts.Add({Center, Elapsed + ULeakVisualConfig::Get().FlashSeconds, Skill.BlastRadius});
 			SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
 			{
 				for (FLeakSlugFragment& Slug : Chunk.GetMutableFragmentView<FLeakSlugFragment>())
@@ -954,10 +1160,62 @@ void ALeakArenaMode::AdvanceShots(FMassExecutionContext& Context, ULeakCombatCom
 	}
 }
 
+void ALeakArenaMode::EquipWeaponPattern(ALeakArenaPawn& Pawn, FName Item)
+{
+	const auto& Definition = ULeakItemConfig::Get().Item(Item);
+	if (Definition.WeaponRanks.IsEmpty() || WeaponPatterns.Contains(Item)) return;
+	UClass* Pattern = Definition.WeaponPattern.IsNull() ? ULeakWeaponPattern::StaticClass() : Definition.WeaponPattern.LoadSynchronous();
+	if (!ensureMsgf(Pattern && !Pattern->HasAnyClassFlags(CLASS_Abstract), TEXT("Invalid weapon pattern on %s"), *Item.ToString())) return;
+	WeaponPatterns.Add(Item, NewObject<ULeakWeaponPattern>(&Pawn, Pattern));
+	NextWeaponAttack.Add(Item, Elapsed);
+}
+
+void ALeakArenaMode::AdvanceWeaponPatterns(FMassExecutionContext& Context, ALeakArenaPawn& Pawn)
+{
+	for (const auto& Pair : WeaponPatterns)
+	{
+		double& Next = NextWeaponAttack.FindChecked(Pair.Key);
+		if (Elapsed < Next) continue;
+		const auto& Ranks = ULeakItemConfig::Get().Item(Pair.Key).WeaponRanks;
+		const int32 Rank = Pawn.Combat->Loadout.Rank(Pair.Key);
+		const auto& Settings = Ranks[FMath::Clamp(Rank - 1, 0, Ranks.Num() - 1)];
+		Next = Elapsed + FMath::Max(CombatStep, Settings.Interval * Pawn.Combat->DeviceCooldownScale());
+		TArray<FVector> Targets;
+		const FVector Origin = Pawn.GetActorLocation();
+		const double RangeSquared = FMath::Square(FMath::Max(0., Settings.TargetRange));
+		SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
+		{
+			for (const auto& Slug : Chunk.GetFragmentView<FLeakSlugFragment>())
+				if (Slug.Health > 0.f && FVector::DistSquared2D(Origin, Slug.Position) <= RangeSquared) Targets.Add(Slug.Position);
+		});
+		for (const auto& Strike : Pair.Value->Attack(&Pawn, Rank, Settings, Targets, Elapsed))
+		{
+			if (Strike.Radius <= 0. || Strike.Center.ContainsNaN()) continue;
+			if (!Strike.Sound.IsNone()) PlayArenaSound(Strike.Sound, Strike.Center);
+			Blasts.Add({Strike.Center, Elapsed + ULeakVisualConfig::Get().FlashSeconds, Strike.Radius});
+			const auto Type = Strike.bPhysical ? ELeakDamage::Physical : ELeakDamage::Arts;
+			const float Damage = Pawn.Combat->Damage(Strike.Damage, Type);
+			SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
+			{
+				for (auto& Slug : Chunk.GetMutableFragmentView<FLeakSlugFragment>())
+				{
+					if (Slug.Health <= 0.f || FVector::DistSquared2D(Strike.Center, Slug.Position) > FMath::Square(Strike.Radius)) continue;
+					DamageSlug(Slug, Damage, Strike.Center, Type);
+					Slug.SlowUntil = FMath::Max(Slug.SlowUntil, Elapsed + Strike.SlowSeconds);
+				}
+			});
+		}
+	}
+}
+
 void ALeakArenaMode::DamageSlug(FLeakSlugFragment& Slug, float Damage, const FVector& Source, ELeakDamage Type)
 {
 	if (Slug.Health <= 0.f || Damage <= 0.f) return;
 	const auto& Enemy = ULeakArenaConfig::Get().Enemy(Slug.Kind);
+	if (Elapsed < Slug.FragileUntil) Damage *= 1.15f;
+	if (Type == ELeakDamage::Arts && Elapsed < Slug.ArtsVulnerableUntil) Damage *= 1.f + Slug.ArtsVulnerability;
+	if (SelectedOperator == TEXT("W") && Type == ELeakDamage::Physical && Elapsed < Slug.StunUntil) Damage *= 1.4f;
+	if (SelectedOperator == TEXT("SilverAsh") && (Enemy.bDropsChest || Slug.Kind == TEXT("Hound"))) Damage *= 1.15f;
 	Slug.Health -= Damage * (Type == ELeakDamage::Physical ? Enemy.PhysicalMultiplier : Enemy.ArtsMultiplier);
 	FLeakSlugVisual& Visual = SlugVisuals[Slug.VisualIndex];
 	if (Enemy.bShowHealth) Visual.HealthFraction = FMath::Clamp(Slug.Health / Enemy.Health, 0.f, 1.f);
@@ -985,25 +1243,27 @@ void ALeakArenaMode::ResolveDeaths(FMassEntityManager& Manager, FMassExecutionCo
 		}
 	});
 	if (Defeated.IsEmpty()) return;
+	PlayArenaSound(TEXT("EnemyDeath"), Manager.GetFragmentDataChecked<FLeakSlugFragment>(Defeated[0]).Position);
 	for (const FMassEntityHandle Entity : Defeated) Manager.DestroyEntity(Entity);
 	Kills += Defeated.Num();
 	LivingSlugs -= Defeated.Num();
 }
 
-int32 ALeakArenaMode::CreateSlugVisual(double Phase, const FVector& GroundPosition, ELeakEnemy Kind)
+int32 ALeakArenaMode::CreateSlugVisual(double Phase, const FVector& GroundPosition, FName Kind)
 {
 	const int32 Index = SlugVisuals.Add(FLeakSlugVisual{});
 	FLeakSlugVisual& Visual = SlugVisuals[Index];
 	Visual.GroundPosition = GroundPosition;
 	Visual.Kind = Kind;
-	Visual.MoveDuration = EnemyClipDurations[int32(Kind)].X;
-	Visual.DeathDuration = EnemyClipDurations[int32(Kind)].Y;
+	const int32 EnemyIndex = ULeakArenaConfig::Get().EnemyIndex(Kind);
+	Visual.MoveDuration = EnemyClipDurations[EnemyIndex].X;
+	Visual.DeathDuration = EnemyClipDurations[EnemyIndex].Y;
 	if (Visual.MoveDuration <= 0.f || Visual.DeathDuration <= 0.f) return Index;
 
 	Visual.ClipStart = Elapsed - Phase * Visual.MoveDuration;
 	Visual.Animation = NewObject<USpineSkeletonAnimationComponent>(this);
-	Visual.Animation->SkeletonData = EnemySkeletons[int32(Kind)];
-	Visual.Animation->Atlas = EnemyAtlases[int32(Kind)];
+	Visual.Animation->SkeletonData = EnemySkeletons[EnemyIndex];
+	Visual.Animation->Atlas = EnemyAtlases[EnemyIndex];
 	AddInstanceComponent(Visual.Animation);
 	Visual.Animation->RegisterComponent();
 	Visual.Animation->SetComponentTickEnabled(false);
@@ -1018,7 +1278,8 @@ int32 ALeakArenaMode::CreateSlugVisual(double Phase, const FVector& GroundPositi
 	Visual.Renderer->SetWorldLocationAndRotation(GroundPosition, SlugSpriteRotation);
 	Visual.Renderer->RegisterComponent();
 	Visual.Renderer->SetComponentTickEnabled(false);
-	Visual.Shadow = CreateContactShadow(Visual.Renderer, ShadowPlane, ShadowMaterial, SlugShadowScale);
+	const FVector2D& ShadowSize = ULeakArenaConfig::Get().Enemies[EnemyIndex].ShadowSize;
+	Visual.Shadow = CreateContactShadow(Visual.Renderer, ShadowPlane, ShadowMaterial, ShadowPlaneScale(ShadowSize));
 	return Index;
 }
 
@@ -1053,7 +1314,10 @@ void ALeakArenaMode::UpdateSlugVisuals()
 			Visual.Renderer->Color = FMath::Lerp(Visual.Renderer->Color, FLinearColor::Black, Darken);
 			Visual.Renderer->Color.A = Opacity;
 			if (Visual.Shadow)
-				Visual.Shadow->SetWorldScale3D(FVector(SlugShadowScale.X * Opacity, SlugShadowScale.Y * Opacity, 1.));
+			{
+				const FVector2D& ShadowSize = ULeakArenaConfig::Get().Enemy(Visual.Kind).ShadowSize;
+				Visual.Shadow->SetWorldScale3D(ShadowPlaneScale(ShadowSize * Opacity));
+			}
 		}
 		else ClipTime = FMath::Fmod(Age, double(Visual.MoveDuration));
 		Visual.Animation->SetScaleX(Visual.FacingSign);
@@ -1119,7 +1383,7 @@ void ALeakArenaMode::DrawField() const
 	for (const FLeakSlugVisual& Slug : SlugVisuals)
 	{
 		if (!Slug.Animation)
-			GroundRing(World, Slug.GroundPosition, 32., Slug.Kind == ELeakEnemy::Slug ? FColor::Silver : FColor::Red, 3.f);
+			GroundRing(World, Slug.GroundPosition, 32., Slug.Kind == TEXT("Slug") ? FColor::Silver : FColor::Red, 3.f);
 		if (ULeakArenaConfig::Get().Enemy(Slug.Kind).bShowHealth && !Slug.bDying)
 		{
 			const FVector Left = Slug.GroundPosition + SlugSpriteRotation.GetAxisZ() * 120. - SlugSpriteRotation.GetAxisX() * 32.;

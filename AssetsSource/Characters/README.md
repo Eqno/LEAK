@@ -11,6 +11,7 @@
 | [Ifrit](Ifrit/Spine/) | [伊芙利特](https://prts.wiki/w/%E4%BC%8A%E8%8A%99%E5%88%A9%E7%89%B9) | `char_134_ifrit` |
 | [SilverAsh](SilverAsh/Spine/) | [银灰](https://prts.wiki/w/%E9%93%B6%E7%81%B0) | `char_172_svrash` |
 | [W](W/Spine/) | [W](https://prts.wiki/w/W) | `char_113_cqbw` |
+| [Lappland](Lappland/Spine/Front/) | [拉普兰德（战斗正面）](https://prts.wiki/w/拉普兰德) | `char_140_whitew` |
 | [OriginiumSlug](OriginiumSlug/Spine/) | [源石虫](https://prts.wiki/w/%E6%BA%90%E7%9F%B3%E8%99%AB) | `enemy_1007_slime` |
 | [OriginiumSlugAlpha](OriginiumSlugAlpha/Spine/) | [源石虫·α](https://prts.wiki/w/%E6%BA%90%E7%9F%B3%E8%99%AB%C2%B7%CE%B1) | `enemy_1007_slime_2` |
 | [Soldier](Soldier/Spine/) | [士兵](https://prts.wiki/w/%E5%A3%AB%E5%85%B5) | `enemy_1002_nsabr` |

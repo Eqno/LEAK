@@ -1,4 +1,4 @@
-"""Prepare the arena's Spine pages and Paper 2D ground assets in the editor."""
+"""Prepare the arena's art and sound assets in the editor."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -40,13 +40,13 @@ def configure_texture(texture, settings):
         raise RuntimeError(f"Could not save {texture.get_path_name()}")
 
 
-def import_texture(source, folder, hash_tag):
+def import_source(source, folder, hash_tag):
     assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
-    texture_path = f"{folder}/{source.stem}"
+    asset_path = f"{folder}/{source.stem}"
     tools = unreal.AssetToolsHelpers.get_asset_tools()
-    sheet = assets.load_asset(texture_path) if assets.does_asset_exist(texture_path) else None
+    asset = assets.load_asset(asset_path) if assets.does_asset_exist(asset_path) else None
     digest = sha256(source.read_bytes()).hexdigest() if source.is_file() else None
-    if digest and (not sheet or assets.get_metadata_tag(sheet, hash_tag) != digest):
+    if digest and (not asset or assets.get_metadata_tag(asset, hash_tag) != digest):
         task = unreal.AssetImportTask()
         task.set_editor_property("filename", str(source))
         task.set_editor_property("destination_path", folder)
@@ -54,22 +54,22 @@ def import_texture(source, folder, hash_tag):
         task.set_editor_property("replace_existing", True)
         tools.import_asset_tasks([task])
         if not task.get_editor_property("imported_object_paths"):
-            raise RuntimeError(f"Could not update {texture_path} from {source}")
-        sheet = assets.load_asset(texture_path)
-        assets.set_metadata_tag(sheet, hash_tag, digest)
-        if not assets.save_loaded_asset(sheet, only_if_is_dirty=False):
-            raise RuntimeError(f"Could not save updated {texture_path}")
-    if not sheet:
-        raise RuntimeError(f"Could not import {texture_path}")
-    return sheet
+            raise RuntimeError(f"Could not update {asset_path} from {source}")
+        asset = assets.load_asset(asset_path)
+        assets.set_metadata_tag(asset, hash_tag, digest)
+        if not assets.save_loaded_asset(asset, only_if_is_dirty=False):
+            raise RuntimeError(f"Could not save updated {asset_path}")
+    if not asset:
+        raise RuntimeError(f"Could not import {asset_path}")
+    return asset
 
 
-def prepare_map_texture(map_name, name):
+def prepare_map_texture(map_name, name, texture_filter=unreal.TextureFilter.TF_NEAREST):
     project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
     source = project.parent / "AssetsSource/Maps" / map_name / f"{name}.png"
-    sheet = import_texture(source, f"/Game/Maps/{map_name}", "SamiGroundSourceHash")
+    sheet = import_source(source, f"/Game/Maps/{map_name}", "SamiGroundSourceHash")
     configure_texture(sheet, {
-        "filter": unreal.TextureFilter.TF_NEAREST,
+        "filter": texture_filter,
         "mip_gen_settings": unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS,
     })
     return sheet
@@ -78,7 +78,7 @@ def prepare_map_texture(map_name, name):
 def prepare_loadout_icons():
     project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
     for source in sorted((project.parent / "AssetsSource/UI/Loadout").glob("T_*.png")):
-        icon = import_texture(source, "/Game/UI/Loadout", "LoadoutIconSourceHash")
+        icon = import_source(source, "/Game/UI/Loadout", "LoadoutIconSourceHash")
         configure_texture(icon, {
             "lod_group": unreal.TextureGroup.TEXTUREGROUP_UI,
             "compression_settings": unreal.TextureCompressionSettings.TC_EDITOR_ICON,
@@ -89,40 +89,68 @@ def prepare_loadout_icons():
 
 def prepare_arena_art():
     assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
-    # These two small, tightly packed atlases were authored with Linear,Linear filtering.
-    for character, name in (("Talulah/Front", "char_4247_oxi"), ("OriginiumSlug", "enemy_1007_slime"),
-                            ("Hound", "enemy_1000_gopro"), ("HeavyDefender", "enemy_1006_shield")):
-        path = f"/Game/Characters/{character}/T_{name}"
-        if assets.does_asset_exist(path):
-            configure_texture(assets.load_asset(path), {
-                "compression_settings": unreal.TextureCompressionSettings.TC_EDITOR_ICON,
-                "filter": unreal.TextureFilter.TF_BILINEAR,
-                "mip_gen_settings": unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS,
-            })
+    project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+    arena = unreal.get_default_object(unreal.load_class(None, "/Script/LEAK.LeakArenaConfig"))
+    operators = unreal.get_default_object(unreal.load_class(None, "/Script/LEAK.LeakOperatorConfig"))
+    rigs = {arena.get_editor_property("player_skeleton")}
+    rigs.update(row.get_editor_property("skeleton") for row in arena.get_editor_property("enemies"))
+    rigs.update(row.get_editor_property("rig") for row in operators.get_editor_property("roster"))
+    for rig in sorted(filter(None, rigs)):
+        package = rig.split(".")[0]
+        if not package.startswith("/Game/Characters/"):
+            continue
+        relative = Path(package.removeprefix("/Game/Characters/"))
+        character = relative.parts[0]
+        view = "/".join(relative.parts[1:-1])
+        source = project.parent / "AssetsSource/Characters" / character / "Spine" / view / f"{relative.name}.skel"
+        if not source.is_file():
+            continue
+        import_character(character, source.stem, view)
+        folder = package.rsplit("/", 1)[0]
+        configure_texture(assets.load_asset(f"{folder}/T_{source.stem}"), {
+            "compression_settings": unreal.TextureCompressionSettings.TC_EDITOR_ICON,
+            "filter": unreal.TextureFilter.TF_BILINEAR,
+            "mip_gen_settings": unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS,
+        })
 
-    prepare_map("SamiSnowfield", "SamiGround", "T_SamiFir")
-    prepare_map("JieGarden", "JieGround", "T_JieScenery")
-    prepare_map("BlackForest", "BlackForestGround", "T_BlackForestScenery")
+    maps = unreal.get_default_object(unreal.load_class(None, "/Script/LEAK.LeakMapConfig"))
+    layouts = {str(row.get_editor_property("id")): row for row in maps.get_editor_property("layouts")}
+    for theme in maps.get_editor_property("themes"):
+        ground = Path(theme.get_editor_property("ground_path").split(".")[0])
+        scenery = Path(theme.get_editor_property("scenery_path").split(".")[0])
+        name = ground.stem.removeprefix("TS_")
+        folder = ground.parent.name
+        if (project.parent / "AssetsSource/Maps" / folder / f"T_{name}.png").is_file():
+            prepare_map(folder, name, scenery.stem, layouts[str(theme.get_editor_property("layout"))])
 
 
-def prepare_map(map_name, ground_name, scenery_name):
-    sheet = prepare_map_texture(map_name, f"T_{ground_name}")
+def prepare_map(map_name, ground_name, scenery_name, layout):
+    tile_pixels = layout.get_editor_property("tile_pixels")
+    padding = layout.get_editor_property("tile_padding")
+    ground_filter = unreal.TextureFilter.TF_BILINEAR if padding else unreal.TextureFilter.TF_NEAREST
+    sheet = prepare_map_texture(map_name, f"T_{ground_name}", ground_filter)
     prepare_map_texture(map_name, scenery_name)
     assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
     folder = f"/Game/Maps/{map_name}"
     tools = unreal.AssetToolsHelpers.get_asset_tools()
     tile_set_path = f"{folder}/TS_{ground_name}"
-    if not assets.does_asset_exist(tile_set_path):
-        tiles = tools.create_asset(f"TS_{ground_name}", folder, unreal.PaperTileSet, unreal.PaperTileSetFactory())
-        tiles.set_editor_property("tile_sheet", sheet)
-        tiles.set_editor_property("tile_size", unreal.IntPoint(128, 128))
+    tiles = (assets.load_asset(tile_set_path) if assets.does_asset_exist(tile_set_path) else
+             tools.create_asset(f"TS_{ground_name}", folder, unreal.PaperTileSet, unreal.PaperTileSetFactory()))
+    settings = {
+        "tile_sheet": sheet,
+        "tile_size": unreal.IntPoint(tile_pixels, tile_pixels),
+        "border_margin": unreal.IntMargin(left=padding, top=padding, right=padding, bottom=padding),
+        "per_tile_spacing": unreal.IntPoint(2 * padding, 2 * padding),
+    }
+    if any(tiles.get_editor_property(key) != value for key, value in settings.items()):
+        tiles.set_editor_properties(settings)
         if not assets.save_loaded_asset(tiles, only_if_is_dirty=False):
             raise RuntimeError(f"Could not save {tile_set_path}")
 
 
-import_character("Talulah", "char_4247_oxi", "Front")
-import_character("OriginiumSlug", "enemy_1007_slime")
-import_character("Hound", "enemy_1000_gopro")
-import_character("HeavyDefender", "enemy_1006_shield")
 prepare_arena_art()
 prepare_loadout_icons()
+
+project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+for wav in sorted((project.parent / "AssetsSource/Audio").glob("*.wav")):
+    import_source(wav, "/Game/Audio/Arena", "ArenaSoundSourceHash")

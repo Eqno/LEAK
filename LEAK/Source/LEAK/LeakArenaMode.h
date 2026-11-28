@@ -6,6 +6,7 @@
 #include "LeakCombatComponent.h"
 #include "LeakRunRules.h"
 #include "LeakArenaConfig.h"
+#include "LeakAudioConfig.h"
 #include "Mass/EntityHandle.h"
 #include "MassEntityQuery.h"
 #include "LeakArenaMode.generated.h"
@@ -19,9 +20,27 @@ class UProceduralMeshComponent;
 class UMaterialInterface;
 class ULeakArenaWidget;
 class USpineSkeletonAnimationComponent;
+class USpineSkeletonComponent;
 class USpineSkeletonRendererComponent;
+class USoundBase;
 
 enum class ELeakRunState : uint8 { SelectMode, Combat, Supply, Chest, Victory, Defeat };
+
+USTRUCT()
+struct FLeakSoundPlayback
+{
+	GENERATED_BODY()
+
+	UPROPERTY() TObjectPtr<USoundBase> Sound;
+	UPROPERTY() TObjectPtr<USoundAttenuation> Attenuation;
+	bool bSpatial = false;
+	float Pitch = 1.f;
+	FName RequiredItem;
+	int32 MinLevel = 0;
+	float Volume = 1.f;
+	double MinInterval = 0.;
+	double NextPlayTime = 0.;
+};
 
 USTRUCT()
 struct FLeakSlugFragment : public FMassFragment
@@ -30,8 +49,12 @@ struct FLeakSlugFragment : public FMassFragment
 
 	FVector Position = FVector::ZeroVector;
 	float Health = 0.f;
-	ELeakEnemy Kind = ELeakEnemy::Slug;
+	FName Kind = TEXT("Slug");
 	double SlowUntil = 0.;
+	double StunUntil = 0.;
+	double FragileUntil = 0.;
+	double ArtsVulnerableUntil = 0.;
+	float ArtsVulnerability = 0.f;
 	int32 LastHeatWave = INDEX_NONE;
 	int32 LastDetonationWave = INDEX_NONE;
 	int32 VisualIndex = INDEX_NONE;
@@ -47,6 +70,7 @@ public:
 	virtual void BeginPlay() override;
 	void Move(const FVector& Direction, double Step);
 	void InterpolateMovement(double Alpha);
+	bool SetOperatorRig(const FString& Skeleton, const FString& Atlas);
 	void PlaySlash(const FVector& Direction);
 	void PlayCastAnimation(double Duration);
 	FVector SkillMarkerLocation() const;
@@ -59,6 +83,8 @@ public:
 
 private:
 	float SpriteScaleForDirection(const FVector& Direction, float PreviousScale) const;
+	UFUNCTION()
+	void ApplyTalulahFootsteps(USpineSkeletonComponent* Component);
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> Body;
@@ -69,6 +95,7 @@ private:
 	TObjectPtr<USpineSkeletonRendererComponent> Sprite;
 	bool bSpineReady = false;
 	double StridePhase = 0.;
+	float TalulahWalkWeight = 0.f;
 	float MovementScaleX = 1.f;
 	double SlashFacingRemaining = 0.;
 };
@@ -82,7 +109,6 @@ struct FLeakFireShot
 
 struct FLeakFlash
 {
-	static constexpr double Lifetime = 0.24;
 	FVector Position;
 	double Expires;
 	double Radius;
@@ -96,6 +122,8 @@ struct FLeakExperienceDrop
 	double PickupTime = -1.;
 };
 
+enum class ELeakProjectile : uint8 { Crossbow, GuardianRound, Tenzin, WolfBlade };
+
 struct FLeakBolt
 {
 	FVector Position;
@@ -104,6 +132,10 @@ struct FLeakBolt
 	int32 RemainingHits;
 	float Damage;
 	TSet<FMassEntityHandle> Hit;
+	ELeakDamage Type = ELeakDamage::Physical;
+	ELeakProjectile Projectile = ELeakProjectile::Crossbow;
+	double Knockback = 0.;
+	float FollowUpArtsDamage = 0.f;
 };
 
 struct FLeakSlugVisual
@@ -118,7 +150,7 @@ struct FLeakSlugVisual
 	float FacingSign = 1.f;
 	double ClipStart = 0.;
 	bool bDying = false;
-	ELeakEnemy Kind = ELeakEnemy::Slug;
+	FName Kind = TEXT("Slug");
 	float MoveDuration = 0.f;
 	float DeathDuration = 0.f;
 	float HealthFraction = 1.f;
@@ -136,8 +168,10 @@ public:
 	const ULeakSnowfieldComponent* GetSnowfield() const { return Snowfield; }
 
 	void ChooseUpgrade(int32 Slot);
-	void StartRun(bool bFull);
-	void RestartRun();
+	bool StartRun(FName ModeId);
+	FName SelectedOperator = TEXT("Talulah");
+	bool SelectStage(int32 MapIndex);
+	void RestartRun(bool bReturnToMenu = false);
 	ELeakRunState State() const { return RunState; }
 	double Time() const { return Elapsed; }
 	int32 KillCount() const { return Kills; }
@@ -148,9 +182,13 @@ public:
 	int32 LivingEnemyCount() const { return LivingSlugs; }
 	int32 PendingEnemyCount() const { return PendingDeveloperSpawns; }
 #endif
-	const TArray<ELeakUpgrade>& Choices() const { return Offers; }
+	const TArray<FName>& Choices() const { return Offers; }
 	double Duration() const { return Rules().Duration; }
-	const ULeakRunRules& Rules() const { return LeakRunRules(bFullRun); }
+	const FLeakRunRules& Rules() const
+	{
+		static const FLeakRunRules Empty;
+		return ActiveRules ? *ActiveRules : Empty;
+	}
 	const FLeakWave& Wave() const
 	{
 		static const FLeakWave Empty;
@@ -169,7 +207,7 @@ private:
 	friend class FLeakOffscreenSpawnTest;
 	void Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, double Step);
 	void SpawnGroup(FMassEntityManager& Manager);
-	bool SpawnEnemyAtEdge(FMassEntityManager& Manager, int32 Edge, double Along, ELeakEnemy Kind = ELeakEnemy::Slug);
+	bool SpawnEnemyAtEdge(FMassEntityManager& Manager, int32 Edge, double Along, FName Kind = ULeakArenaConfig::Get().DefaultEnemy);
 	bool UpdateSpawnView(const APlayerController& Controller, ALeakArenaPawn& Pawn);
 	void UpdateInputMode();
 #if !UE_BUILD_SHIPPING
@@ -177,18 +215,48 @@ private:
 	bool bDeveloperPanelOpen = false;
 	int32 PendingDeveloperSpawns = 0;
 #endif
+	void AdvanceOperatorWeapon(ALeakArenaPawn& Pawn, FMassEntityManager& Manager, FMassExecutionContext& Context, bool bCastStarted);
+	struct FTimedCharge
+	{
+		FMassEntityHandle Target;
+		FVector Position;
+		double Expires;
+	};
+	TArray<FTimedCharge> Charges;
+	double NextTalentCharge = 6.;
+	int32 BurstRemaining = 0;
+	int32 GrenadeCount = 0;
+	FVector ScorchCenter = FVector::ZeroVector;
+	double ScorchUntil = 0.;
+	double NextScorch = 0.;
+	FVector FlameStart = FVector::ZeroVector;
+	FVector FlameEnd = FVector::ZeroVector;
+	double FlameWidth = 0.;
+	double FlameUntil = 0.;
+	double NextBurstShot = 0.;
 	void AdvanceShots(FMassExecutionContext& Context, ULeakCombatComponent& Combat, double Step);
+	void EquipWeaponPattern(ALeakArenaPawn& Pawn, FName Item);
+	void AdvanceWeaponPatterns(FMassExecutionContext& Context, ALeakArenaPawn& Pawn);
+	UPROPERTY(Transient)
+	TMap<FName, TObjectPtr<ULeakWeaponPattern>> WeaponPatterns;
+	TMap<FName, double> NextWeaponAttack;
 	void AdvanceBolts(FMassEntityManager& Manager, FMassExecutionContext& Context, double Step);
 	void DetonateEmbers(FMassExecutionContext& Context, ULeakCombatComponent& Combat);
 	void DamageSlug(FLeakSlugFragment& Slug, float Damage, const FVector& Source, ELeakDamage Type = ELeakDamage::Arts);
 	void ResolveDeaths(FMassEntityManager& Manager, FMassExecutionContext& Context);
-	int32 CreateSlugVisual(double Phase, const FVector& GroundPosition, ELeakEnemy Kind);
+	int32 CreateSlugVisual(double Phase, const FVector& GroundPosition, FName Kind);
 	void UpdateSlugVisuals();
 	void UpdateRecordMesh(const APlayerController& Controller, const FVector& Target);
 	void UpdateAttackVisuals(const ALeakArenaPawn& Pawn);
 	void CheckSupply(const ULeakCombatComponent& Combat);
 	void ChangeState(ELeakRunState NewState);
 	void DrawField() const;
+	void PlayArenaSound(FName Event, TOptional<FVector> Origin = {});
+	void PlaySoundCue(FLeakSoundPlayback& Cue, const ALeakArenaPawn* Pawn, TOptional<FVector> Origin);
+	TMultiMap<FName, FName> SoundTriggers;
+
+	UPROPERTY(Transient)
+	TMap<FName, FLeakSoundPlayback> ArenaSounds;
 
 	UPROPERTY()
 	TObjectPtr<ULeakSnowfieldComponent> Snowfield;
@@ -211,11 +279,11 @@ private:
 	FMassEntityQuery SlugQuery;
 	FMassArchetypeHandle SlugArchetype;
 	ELeakRunState RunState = ELeakRunState::Combat;
-	TArray<ELeakUpgrade> Offers;
+	TArray<FName> Offers;
 	FRandomStream SupplyRandom;
 	FRandomStream SpawnRandom;
 	int32 Seed = ULeakArenaConfig::Get().DefaultSeed;
-	bool bFullRun = false;
+	const FLeakRunRules* ActiveRules = nullptr;
 	int32 WaveIndex = 0;
 	int32 WaveBatch = 0;
 	double NextElite = 0.;
@@ -235,7 +303,6 @@ private:
 	int32 LivingSlugs = 0;
 	FQuat SlugSpriteRotation = FQuat::Identity;
 	FVector SlashOrigin = FVector::ZeroVector;
-	static constexpr double SlashTrailDuration = 0.20;
 	FVector SlashDirection = FVector::ForwardVector;
 	double SlashVisibleUntil = -1.;
 	double SlashReach = 0.;

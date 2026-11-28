@@ -4,7 +4,6 @@
 
 namespace
 {
-using Item = ELeakUpgrade;
 FString RankedName(const FString& Name, int32 Rank)
 {
 	return FString::Format(*ULeakHudConfig::Get().RankedItem, FStringFormatNamedArguments{{TEXT("name"), Name}, {TEXT("level"), Rank}});
@@ -21,11 +20,12 @@ int32 CountHeld(const FLeakLoadout& Loadout, const TArray<FLeakPoolEntry>& Items
 
 FLeakLoadout::FLeakLoadout()
 {
-	const auto& Rules = LeakRunRules(false);
-	Initialize(Rules.Slots, Rules.StartingItems, ULeakItemConfig::Get().SliceDamageBonusPercent);
+	const auto& Runs = ULeakRunConfig::Get();
+	if (const auto* Rules = Runs.Find(Runs.DefaultMode))
+		Initialize(Rules->Slots, Rules->StartingItems, Rules->DamageBonusPercent);
 }
 
-void FLeakLoadout::AddRank(ELeakUpgrade Id)
+void FLeakLoadout::AddRank(FName Id)
 {
 	const int32 RankNow = ++Ranks.FindOrAdd(Id);
 	const ELeakItemEffect Effect = ULeakItemConfig::Get().Item(Id).Effect;
@@ -34,14 +34,18 @@ void FLeakLoadout::AddRank(ELeakUpgrade Id)
 	EffectLevel = FMath::Max(EffectLevel, RankNow);
 }
 
-void FLeakLoadout::Initialize(int32 Slots, TConstArrayView<ELeakUpgrade> StartingItems, int32 DamageBonusPercent)
+void FLeakLoadout::Initialize(int32 Slots, TConstArrayView<FName> StartingItems, int32 DamageBonusPercent, FName Weapon)
 {
+	PrimaryWeapon = Weapon;
 	SlotLimit = Slots;
 	RelicBonusPercent = DamageBonusPercent;
 	Ranks.Reset();
 	FMemory::Memzero(EffectRanks);
-	for (ELeakUpgrade Id : StartingItems)
-		if (CanTake(Id)) AddRank(Id);
+	for (FName Id : StartingItems)
+	{
+		const FName Actual = Id == TEXT("Sword") ? PrimaryWeapon : Id;
+		if (CanTake(Actual)) AddRank(Actual);
+	}
 }
 
 const FLeakSwordStats& FLeakLoadout::Sword() const { return ULeakItemConfig::Get().SwordRanks[EffectRank(ELeakItemEffect::Sword) - 1]; }
@@ -59,7 +63,7 @@ const FLeakBoltStats& FLeakLoadout::Ballista() const
 	return HasEffect(ELeakItemEffect::Volley) ? Config.Volley : Config.BoltRanks[EffectRank(ELeakItemEffect::Ballista) - 1];
 }
 
-bool FLeakLoadout::CanTake(ELeakUpgrade Choice) const
+bool FLeakLoadout::CanTake(FName Choice) const
 {
 	const auto& Config = ULeakItemConfig::Get();
 	for (const FLeakRecipe& Recipe : Config.Recipes)
@@ -69,7 +73,7 @@ bool FLeakLoadout::CanTake(ELeakUpgrade Choice) const
 		if (Required != INDEX_NONE && !Has(Choice) && Rank(Recipe.Device) >= Required && Rank(Recipe.Relic) >= Recipe.RelicRank) return true;
 	}
 	for (const FLeakPoolEntry& Info : Config.Equipment)
-		if (Choice == Info.Id && Info.Weight > 0 && Config.MaxRank(Info) > 0)
+		if (Choice == Info.Id && (!Info.bPrimary || Choice == PrimaryWeapon) && Info.Weight > 0 && Config.MaxRank(Info) > 0)
 			return Has(Choice) ? Rank(Choice) < Config.MaxRank(Info) : CountHeld(*this, Config.Equipment) < SlotLimit;
 	for (const FLeakPoolEntry& Info : Config.Relics)
 		if (Choice == Info.Id && Info.Weight > 0 && Config.MaxRank(Info) > 0)
@@ -77,7 +81,7 @@ bool FLeakLoadout::CanTake(ELeakUpgrade Choice) const
 	return false;
 }
 
-bool FLeakLoadout::Take(ELeakUpgrade Choice)
+bool FLeakLoadout::Take(FName Choice)
 {
 	if (!CanTake(Choice)) return false;
 	AddRank(Choice);
@@ -94,19 +98,19 @@ bool FLeakLoadout::HasUpgrades(bool bIncludeEvolutions) const
 	return false;
 }
 
-TArray<ELeakUpgrade> FLeakLoadout::Evolutions() const
+TArray<FName> FLeakLoadout::Evolutions() const
 {
 	const auto& Config = ULeakItemConfig::Get();
-	TArray<ELeakUpgrade> Offers;
+	TArray<FName> Offers;
 	for (const FLeakRecipe& Recipe : Config.Recipes)
 		if (CanTake(Recipe.Upgrade)) Offers.AddUnique(Recipe.Upgrade);
 	return Offers;
 }
 
-TArray<ELeakUpgrade> FLeakLoadout::DrawChest(FRandomStream& Random) const
+TArray<FName> FLeakLoadout::DrawChest(FRandomStream& Random) const
 {
 	const auto& Config = ULeakItemConfig::Get();
-	TArray<ELeakUpgrade> Eligible = Evolutions();
+	TArray<FName> Eligible = Evolutions();
 	if (!Eligible.IsEmpty())
 	{
 		Eligible.SetNum(FMath::Min(Eligible.Num(), ULeakItemConfig::Get().OfferLimit()));
@@ -123,10 +127,10 @@ TArray<ELeakUpgrade> FLeakLoadout::DrawChest(FRandomStream& Random) const
 	return {Eligible[Random.RandRange(0, Eligible.Num() - 1)]};
 }
 
-TArray<ELeakUpgrade> FLeakLoadout::Draw(bool bIncludeEvolutions, FRandomStream& Random) const
+TArray<FName> FLeakLoadout::Draw(bool bIncludeEvolutions, FRandomStream& Random) const
 {
 	const auto& Config = ULeakItemConfig::Get();
-	TArray<ELeakUpgrade> Offers;
+	TArray<FName> Offers;
 	if (bIncludeEvolutions)
 	{
 		Offers = Evolutions();
@@ -152,7 +156,7 @@ TArray<ELeakUpgrade> FLeakLoadout::Draw(bool bIncludeEvolutions, FRandomStream& 
 	return Offers;
 }
 
-FString FLeakLoadout::Describe(ELeakUpgrade Choice) const
+FString FLeakLoadout::Describe(FName Choice) const
 {
 	const auto& Config = ULeakItemConfig::Get();
 	const auto& ItemDef = Config.Item(Choice);
@@ -238,7 +242,7 @@ FString FLeakLoadout::Describe(ELeakUpgrade Choice) const
 	return ItemDef.Description.IsEmpty() ? Title : Title + TEXT("\n") + FString::Format(*ItemDef.Description, Args);
 }
 
-const FString& FLeakLoadout::IconAsset(ELeakUpgrade Choice)
+const FString& FLeakLoadout::IconAsset(FName Choice)
 {
 	const auto& Config = ULeakItemConfig::Get();
 	const FString& Icon = Config.Item(Choice).Icon;
@@ -255,7 +259,7 @@ TArray<FLeakHeldItem> FLeakLoadout::HeldEquipment() const
 	for (const FLeakPoolEntry& Entry : Config.Equipment)
 	{
 		if (!Has(Entry.Id)) continue;
-		Item Display = Entry.Id;
+		FName Display = Entry.Id;
 		for (const FLeakRecipe& Recipe : Config.Recipes)
 			if (Recipe.Device == Entry.Id && Has(Recipe.Upgrade)) Display = Recipe.Upgrade;
 		Weapons.Add({Entry.Id, Display, RankedName(Config.Item(Display).Name, Rank(Entry.Id))});

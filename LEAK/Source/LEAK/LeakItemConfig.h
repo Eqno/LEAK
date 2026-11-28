@@ -2,18 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "LeakWeaponPattern.h"
 #include "LeakItemConfig.generated.h"
-
-UENUM()
-enum class ELeakUpgrade : uint8
-{
-	Sword, Heater, Ballista, Blade, RiotGear, LivingArmor, SteamArmor, PulseDetonation, PiercingVolley, Recovery, CloudTotem,
-	GuardianGun, Flamethrower, CaneSword, GrenadeLauncher, WolfFangs, JammerMine, FrostCrystal, StunDevice,
-	OriginiumBomb, Gramophone, HeatPump, CityArtillery, LightningRod, WaterCannon, Drone, BrokenHalberd,
-	BrokenCrossbow, BrokenStaff, NobleRapier, SilverFork, BrilliantLament, CivilizationsLegacy, RootBeer, GaulishCoin,
-	FowlPate, DreamEssence, SiracusanWrath, Chalice, Marionette, PainfulJoy,
-	HandOfThunder, MedicineStick, HandOfReturn, KingsCrown, KingsLance, KingsArmor
-};
 
 UENUM()
 enum class ELeakItemEffect : uint8
@@ -26,10 +16,12 @@ struct FLeakItemArt
 {
 	GENERATED_BODY()
 
-	UPROPERTY() ELeakUpgrade Id = ELeakUpgrade::Sword;
+	UPROPERTY() FName Id = TEXT("Sword");
 	UPROPERTY() FString Name;
 	UPROPERTY() FString Icon;
 	UPROPERTY() ELeakItemEffect Effect = ELeakItemEffect::None;
+	UPROPERTY() TArray<FLeakWeaponRank> WeaponRanks;
+	UPROPERTY() TSoftClassPtr<ULeakWeaponPattern> WeaponPattern;
 	UPROPERTY() FString CardTitle;
 	UPROPERTY() FString Description;
 };
@@ -39,9 +31,10 @@ struct FLeakPoolEntry
 {
 	GENERATED_BODY()
 
-	UPROPERTY() ELeakUpgrade Id = ELeakUpgrade::Sword;
+	UPROPERTY() FName Id = TEXT("Sword");
 	UPROPERTY() int32 Weight = 1;
 	UPROPERTY() int32 MaxRank = 1;
+	UPROPERTY() bool bPrimary = false;
 };
 
 USTRUCT()
@@ -49,9 +42,9 @@ struct FLeakRecipe
 {
 	GENERATED_BODY()
 
-	UPROPERTY() ELeakUpgrade Upgrade = ELeakUpgrade::PulseDetonation;
-	UPROPERTY() ELeakUpgrade Device = ELeakUpgrade::Heater;
-	UPROPERTY() ELeakUpgrade Relic = ELeakUpgrade::RiotGear;
+	UPROPERTY() FName Upgrade = TEXT("PulseDetonation");
+	UPROPERTY() FName Device = TEXT("Heater");
+	UPROPERTY() FName Relic = TEXT("RiotGear");
 	// Zero device rank means the last configured level. A zero relic rank makes the relic optional.
 	UPROPERTY() int32 DeviceRank = 0;
 	UPROPERTY() int32 RelicRank = 1;
@@ -122,12 +115,12 @@ class ULeakItemConfig : public UObject
 
 public:
 	static const ULeakItemConfig& Get();
-	const FLeakItemArt& Item(ELeakUpgrade Id) const;
+	const FLeakItemArt& Item(FName Id) const;
 	int32 MaxRank(const FLeakPoolEntry& Entry) const;
 	int32 RequiredDeviceRank(const FLeakRecipe& Recipe) const;
 	int32 OfferLimit() const { return FMath::Clamp(ChoicesPerOffer, 1, FMath::Max(1, Items.Num())); }
 	UPROPERTY(Config) int32 ChoicesPerOffer;
-	UPROPERTY(Config) ELeakUpgrade ChestFallback;
+	UPROPERTY(Config) FName ChestFallback;
 	UPROPERTY(Config) int32 EvolutionWaitLevels;
 	UPROPERTY(Config) FString EmberHint;
 	UPROPERTY(Config) FString UnlimitedPierce;
@@ -172,6 +165,4 @@ public:
 	UPROPERTY(Config) int32 InstantSkillChargePercent;
 	UPROPERTY(Config) double RecordSkillCharge;
 	UPROPERTY(Config) float RecoveryHealth;
-	UPROPERTY(Config) int32 SliceDamageBonusPercent;
-	UPROPERTY(Config) int32 FullDamageBonusPercent;
 };

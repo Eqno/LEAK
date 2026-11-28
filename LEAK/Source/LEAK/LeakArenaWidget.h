@@ -8,6 +8,8 @@
 class ALeakArenaMode;
 class ULeakArenaWidget;
 class UBorder;
+class UComboBoxString;
+class UWidgetSwitcher;
 class UImage;
 class UHorizontalBox;
 class ULeakCombatComponent;
@@ -16,7 +18,6 @@ class UProgressBar;
 class UTextBlock;
 class UVerticalBox;
 struct FLeakLoadout;
-enum class ELeakUpgrade : uint8;
 
 UCLASS()
 class ULeakSpawnButton : public UButton
@@ -38,12 +39,11 @@ class ULeakChoiceButton : public UButton
 	GENERATED_BODY()
 
 public:
-	void Configure(ULeakArenaWidget* Widget, int32 Index);
+	void Configure(FSimpleDelegate InAction);
 
 private:
 	UFUNCTION() void Choose();
-	UPROPERTY() TObjectPtr<ULeakArenaWidget> Arena;
-	int32 ChoiceIndex = INDEX_NONE;
+	FSimpleDelegate Action;
 };
 
 UCLASS()
@@ -60,21 +60,31 @@ protected:
 		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override;
 
 private:
-	friend class ULeakChoiceButton;
 	UFUNCTION() void SwitchMap();
 	void Select(int32 Index);
+	enum class ETerminalPage : uint8 { Home, Stages, Operators };
+	void BuildMainMenu(int32 MapIndex);
+	void ShowTerminalPage(ETerminalPage Page);
+	void ChooseOperator(FName Id);
+	void DeployStage(FName ModeId);
+	TWeakObjectPtr<UWidgetSwitcher> TerminalPages;
+	TWeakObjectPtr<UComboBoxString> StagePicker;
+	TWeakObjectPtr<UTextBlock> StageError;
+	TWeakObjectPtr<UWidget> HomeFocus;
+	TWeakObjectPtr<UWidget> OperatorFocus;
+	UPROPERTY() TObjectPtr<UBorder> MainMenu;
 	void RefreshInventory(const FLeakLoadout& Loadout, bool bAnimate);
-	void FillCardRecipes(UVerticalBox* Box, const FLeakLoadout& Loadout, ELeakUpgrade Choice);
+	void FillCardRecipes(UVerticalBox* Box, const FLeakLoadout& Loadout, FName Choice);
 	void UpdateInventoryFeedback();
 	struct FInventoryTile
 	{
 		TWeakObjectPtr<UBorder> Frame;
-		ELeakUpgrade DisplayId{};
+		FName DisplayId{};
 		int32 Rank = 0;
 		double FeedbackStart = -1.;
 		bool bFadeIcon = false;
 	};
-	TMap<ELeakUpgrade, FInventoryTile> InventoryTiles;
+	TMap<FName, FInventoryTile> InventoryTiles;
 
 #if !UE_BUILD_SHIPPING
 	void BuildDeveloperPanel(UOverlay* Root);
@@ -94,6 +104,8 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> Clock;
 	UPROPERTY() TObjectPtr<UTextBlock> BarrierLabel;
 	UPROPERTY() TObjectPtr<UTextBlock> SkillStatus;
+	UPROPERTY() TObjectPtr<UImage> Portrait;
+	FName DisplayedOperator;
 	UPROPERTY() TObjectPtr<UImage> SkillIcon;
 	UPROPERTY() FSlateBrush SkillReadyMarker;
 	UPROPERTY() TObjectPtr<UHorizontalBox> EquipmentRow;

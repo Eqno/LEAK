@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "LeakLoadout.h"
+#include "LeakOperator.h"
 #include "LeakArenaConfig.h"
 #include "LeakCombatComponent.generated.h"
 
@@ -25,14 +26,21 @@ public:
 	int32 Experience = 0;
 	int32 Level = 1;
 	FLeakLoadout Loadout;
+	const FLeakOperator* Operator = nullptr;
+	bool Uses(FName Id) const { return Operator && Operator->Id == Id; }
+	bool UsesFireWaves() const { return !Operator || Operator->IsTalulah(); }
+	const FLeakSkillConfig& Skill() const { return Operator ? Operator->Skill() : ULeakItemConfig::Get().Skill; }
+	double NextSkillPulse = 0.;
+	double NextSelfDamage = 0.;
+	double NextAmbush = 6.;
 	float Barrier = 0.f;
 
 	int32 ExperienceNeeded() const { return FMath::Max(1, ULeakArenaConfig::Get().FirstLevelXP + (Level - 1) * ULeakArenaConfig::Get().XPPerLevel); }
 	void InitializeStartingEffects();
-	bool ApplyUpgrade(ELeakUpgrade Upgrade, double Now = 0., bool bFromChest = false);
+	bool ApplyUpgrade(FName Upgrade, double Now = 0., bool bFromChest = false);
 	void AdvanceBarrier(double Now);
 	float Damage(float Base, ELeakDamage Type) const;
-	void TakeContactHit(double Now, float BaseDamage = ULeakArenaConfig::Get().Slug.ContactDamage);
+	void TakeContactHit(double Now, float BaseDamage = ULeakArenaConfig::Get().Enemy(ULeakArenaConfig::Get().DefaultEnemy).ContactDamage);
 	double LastContactHitTime() const { return LastContactHit; }
 
 	double NextSlash = 0.;

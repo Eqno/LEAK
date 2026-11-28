@@ -7,10 +7,10 @@ void ULeakCombatComponent::InitializeStartingEffects()
 		WarningEnd = Loadout.Altar().Cooldown * DeviceCooldownScale() + Config.WarningSeconds;
 	if (Loadout.HasEffect(ELeakItemEffect::Barrier)) Barrier = Config.MaxBarrier;
 	if (Loadout.HasEffect(ELeakItemEffect::RecordSkillCharge))
-		AddSkillCharge(0., Config.Skill.ChargeSeconds * (Config.InstantSkillChargePercent / 100.));
+		AddSkillCharge(0., Skill().ChargeSeconds * (Config.InstantSkillChargePercent / 100.));
 }
 
-bool ULeakCombatComponent::ApplyUpgrade(ELeakUpgrade Upgrade, double Now, bool bFromChest)
+bool ULeakCombatComponent::ApplyUpgrade(FName Upgrade, double Now, bool bFromChest)
 {
 	const auto& Config = ULeakItemConfig::Get();
 	const auto Effect = Config.Item(Upgrade).Effect;
@@ -33,12 +33,12 @@ bool ULeakCombatComponent::ApplyUpgrade(ELeakUpgrade Upgrade, double Now, bool b
 	const double NewRate = SkillChargeRate();
 	if (NewRate > OldRate)
 	{
-		const double ChargeStart = IsCasting() ? CastStart + Config.Skill.Duration : Now;
+		const double ChargeStart = IsCasting() ? CastStart + Skill().Duration : Now;
 		if (SkillReadyAt > ChargeStart)
 			SkillReadyAt = ChargeStart + (SkillReadyAt - ChargeStart) * (OldRate / NewRate);
 	}
 	if (Effect == ELeakItemEffect::RecordSkillCharge && OldEffectRank == 0)
-		AddSkillCharge(Now, Config.Skill.ChargeSeconds * (Config.InstantSkillChargePercent / 100.));
+		AddSkillCharge(Now, Skill().ChargeSeconds * (Config.InstantSkillChargePercent / 100.));
 	return true;
 }
 
@@ -51,13 +51,14 @@ double ULeakCombatComponent::SkillChargeRate() const
 double ULeakCombatComponent::DeviceCooldownScale() const
 {
 	const auto& Config = ULeakItemConfig::Get();
-	return FMath::Max(0.1, 1. - Config.DeviceCooldownReduction * Loadout.EffectRank(ELeakItemEffect::SkillCharge));
+	const double TalentScale = Uses(TEXT("Exusiai")) ? 0.88 : Uses(TEXT("SilverAsh")) ? 0.90 : 1.;
+	return TalentScale * FMath::Max(0.1, 1. - Config.DeviceCooldownReduction * Loadout.EffectRank(ELeakItemEffect::SkillCharge));
 }
 
 void ULeakCombatComponent::AddSkillCharge(double Now, double ChargePoints)
 {
 	if (ChargePoints <= 0.) return;
-	const double ChargeStart = IsCasting() ? CastStart + ULeakItemConfig::Get().Skill.Duration : Now;
+	const double ChargeStart = IsCasting() ? CastStart + Skill().Duration : Now;
 	if (SkillReadyAt <= ChargeStart) return;
 	SkillReadyAt = FMath::Max(ChargeStart, SkillReadyAt - ChargePoints / SkillChargeRate());
 }
@@ -79,6 +80,14 @@ void ULeakCombatComponent::TakeContactHit(double Now, float BaseDamage)
 	const auto& Config = ULeakItemConfig::Get();
 	const bool bArmored = Loadout.HasEffect(ELeakItemEffect::ContactArmor);
 	if (Health <= 0.f || Now < LastContactHit + (bArmored ? Config.ArmoredInvulnerability : Config.ContactInvulnerability)) return;
+	if (Uses(TEXT("W")) && Now >= NextAmbush)
+	{
+		NextAmbush = Now + 6.;
+		LastContactHit = Now;
+		return;
+	}
+	NextAmbush = Now + 6.;
+	if (Uses(TEXT("SilverAsh")) && IsCasting()) BaseDamage *= 1.3f;
 	const float Incoming = bArmored ? FMath::Max(Config.MinimumContactDamage, BaseDamage - Config.ContactReduction) : BaseDamage;
 	const float Absorbed = FMath::Min(Barrier, Incoming);
 	Barrier -= Absorbed;
@@ -101,8 +110,9 @@ bool ULeakCombatComponent::StartCast(double Now, const FVector& Facing)
 	CastStart = Now;
 	WaveIndex = 0;
 	CastDirection = Facing;
-	const auto& Skill = ULeakItemConfig::Get().Skill;
-	SkillReadyAt = Now + Skill.Duration + Skill.ChargeSeconds / SkillChargeRate();
+	NextSkillPulse = Now;
+	NextSelfDamage = Now + 1.;
+	SkillReadyAt = Now + Skill().Duration + Skill().ChargeSeconds / SkillChargeRate();
 	return true;
 }
 
@@ -111,13 +121,13 @@ bool ULeakCombatComponent::TakeFireWave(double Now, int32& Rays)
 	if (!IsCasting()) return false;
 	const auto& Config = ULeakItemConfig::Get();
 	const double Age = Now - CastStart;
-	if (Config.FireWaves.IsValidIndex(WaveIndex) && Age >= Config.FireWaves[WaveIndex].Time)
+	if (UsesFireWaves() && Config.FireWaves.IsValidIndex(WaveIndex) && Age >= Config.FireWaves[WaveIndex].Time)
 	{
 		Rays = Config.FireWaves[WaveIndex].Rays;
 		++WaveIndex;
 		return true;
 	}
-	if (Age >= Config.Skill.Duration) WaveIndex = -1;
+	if (Age >= Skill().Duration) WaveIndex = -1;
 	return false;
 }
 

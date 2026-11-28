@@ -7,6 +7,16 @@
 | 设计名称 | 文件 | 图像内容 | 素材来源 |
 | --- | --- | --- | --- |
 | 塔露拉 | `T_TalulahPortrait.png` | 战斗 HUD 干员头像 | [原图](https://media.prts.wiki/c/cb/%E5%A4%B4%E5%83%8F_%E5%A1%94%E9%9C%B2%E6%8B%89.png) |
+| 能天使 | `T_ExusiaiPortrait.png` | 战斗 HUD 干员头像 | [原图](https://media.prts.wiki/a/ad/%E5%A4%B4%E5%83%8F_%E8%83%BD%E5%A4%A9%E4%BD%BF.png) |
+| 过载模式 | `T_ExusiaiSkill.png` | 能天使决战技图标 | [原图](https://media.prts.wiki/6/64/%E6%8A%80%E8%83%BD_%E8%BF%87%E8%BD%BD%E6%A8%A1%E5%BC%8F.png) |
+| 伊芙利特 | `T_IfritPortrait.png` | 战斗 HUD 干员头像 | [原图](https://media.prts.wiki/e/ed/%E5%A4%B4%E5%83%8F_%E4%BC%8A%E8%8A%99%E5%88%A9%E7%89%B9.png) |
+| 灼地 | `T_IfritSkill.png` | 伊芙利特决战技图标 | [原图](https://media.prts.wiki/2/2e/%E6%8A%80%E8%83%BD_%E7%81%BC%E5%9C%B0.png) |
+| 银灰 | `T_SilverAshPortrait.png` | 战斗 HUD 干员头像 | [原图](https://media.prts.wiki/2/27/%E5%A4%B4%E5%83%8F_%E9%93%B6%E7%81%B0.png) |
+| 真银斩 | `T_SilverAshSkill.png` | 银灰决战技图标 | [原图](https://media.prts.wiki/f/fd/%E6%8A%80%E8%83%BD_%E7%9C%9F%E9%93%B6%E6%96%A9.png) |
+| W | `T_WPortrait.png` | 战斗 HUD 干员头像 | [原图](https://media.prts.wiki/d/d6/%E5%A4%B4%E5%83%8F_W.png) |
+| D12 | `T_WSkill.png` | W决战技图标 | [原图](https://media.prts.wiki/3/32/%E6%8A%80%E8%83%BD_D12.png) |
+| 拉普兰德 | `T_LapplandPortrait.png` | 战斗 HUD 干员头像 | [原图](https://media.prts.wiki/b/bf/%E5%A4%B4%E5%83%8F_%E6%8B%89%E6%99%AE%E5%85%B0%E5%BE%B7.png) |
+| 狼魂 | `T_LapplandSkill.png` | 拉普兰德决战技图标 | [原图](https://media.prts.wiki/1/12/%E6%8A%80%E8%83%BD_%E7%8B%BC%E9%AD%82.png) |
 | 日冕重烈 | `T_Corona.png` | 技能状态图标 | [原图](https://media.prts.wiki/7/7f/%E6%8A%80%E8%83%BD_%E6%97%A5%E5%86%95%E9%87%8D%E7%83%88.png) |
 | 技能就绪 | `T_SkillReady.png` | 干员头顶提示，纯绿遮罩已转为透明 | [MAA 战斗识别模板](https://raw.githubusercontent.com/MaaAssistantArknights/MaaAssistantArknights/HEAD/resource/template/Battle/BattleFlag/BattleSkillReady.png) |
 | 基础作战记录 | `T_BasicRecord.png` | 升级经验栏图标 | [原图](https://media.prts.wiki/a/a6/%E9%81%93%E5%85%B7_%E5%9F%BA%E7%A1%80%E4%BD%9C%E6%88%98%E8%AE%B0%E5%BD%95.png) |

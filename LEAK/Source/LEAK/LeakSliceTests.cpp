@@ -44,7 +44,7 @@ bool FLeakCombatTimingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Can cast again when cooldown ends"), Combat->StartCast(66., FVector::ForwardVector));
 
 	Combat->Experience = 11;
-	Combat->ApplyUpgrade(ELeakUpgrade::Heater);
+	Combat->ApplyUpgrade(TEXT("Heater"));
 	TestEqual(TEXT("First level carries excess experience"), Combat->Experience, 7);
 	const double Step = 1. / 60.;
 	for (int32 Frame = 1; Frame <= 540; ++Frame)
@@ -72,11 +72,11 @@ bool FLeakCombatTimingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Fresh combat casts at start"), SkillCombat->StartCast(0., FVector::RightVector));
 	int32 DummyRays = 0;
 	while (SkillCombat->IsCasting()) SkillCombat->TakeFireWave(6., DummyRays);
-	TestTrue(TEXT("FowlPate applies cleanly"), SkillCombat->ApplyUpgrade(ELeakUpgrade::FowlPate, 26.));
+	TestTrue(TEXT("FowlPate applies cleanly"), SkillCombat->ApplyUpgrade(TEXT("FowlPate"), 26.));
 	TestTrue(TEXT("FowlPate boosts skill charge rate"), FMath::IsNearlyEqual(SkillCombat->SkillChargeRate(), 1.35, 0.001));
 	TestTrue(TEXT("FowlPate reduces device cooldowns"), FMath::IsNearlyEqual(SkillCombat->DeviceCooldownScale(), 0.92, 0.001));
 	TestTrue(TEXT("FowlPate rescales remaining skill cooldown"), FMath::IsNearlyEqual(SkillCombat->SkillReadyAt, 26. + 40. / 1.35, 0.001));
-	TestTrue(TEXT("GaulishCoin applies cleanly"), SkillCombat->ApplyUpgrade(ELeakUpgrade::GaulishCoin, 26.));
+	TestTrue(TEXT("GaulishCoin applies cleanly"), SkillCombat->ApplyUpgrade(TEXT("GaulishCoin"), 26.));
 	TestTrue(TEXT("GaulishCoin grants instant skill charge"), FMath::IsNearlyEqual(SkillCombat->SkillReadyAt, 26. + 19. / 1.35, 0.001));
 	SkillCombat->OnRecordCollected(26.);
 	TestTrue(TEXT("Collected record shortens skill cooldown"), FMath::IsNearlyEqual(SkillCombat->SkillReadyAt, 26. + 18.4 / 1.35, 0.001));
@@ -90,16 +90,15 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLeakLoadoutTest, "LEAK.Slice.Loadout",
 
 bool FLeakLoadoutTest::RunTest(const FString& Parameters)
 {
-	using Choice = ELeakUpgrade;
 	auto* Combat = NewObject<ULeakCombatComponent>();
 	TestEqual(TEXT("Slice has six slots per item group"), Combat->Loadout.Slots(), 6);
-	TestFalse(TEXT("Cards require enough records"), Combat->ApplyUpgrade(Choice::LivingArmor));
+	TestFalse(TEXT("Cards require enough records"), Combat->ApplyUpgrade(TEXT("LivingArmor")));
 	Combat->Experience = 500;
-	Combat->ApplyUpgrade(Choice::LivingArmor);
+	Combat->ApplyUpgrade(TEXT("LivingArmor"));
 	const int32 BeforeDuplicate = Combat->Experience;
-	TestFalse(TEXT("Duplicate relic rejected"), Combat->ApplyUpgrade(Choice::LivingArmor));
+	TestFalse(TEXT("Duplicate relic rejected"), Combat->ApplyUpgrade(TEXT("LivingArmor")));
 	TestEqual(TEXT("Rejected card costs no records"), Combat->Experience, BeforeDuplicate);
-	Combat->ApplyUpgrade(Choice::SteamArmor);
+	Combat->ApplyUpgrade(TEXT("SteamArmor"));
 	Combat->TakeContactHit(1.);
 	Combat->TakeContactHit(1.75);
 	TestEqual(TEXT("Armor reduces the hit and extends immunity"), Combat->Barrier, 38.f);
@@ -110,45 +109,45 @@ bool FLeakLoadoutTest::RunTest(const FString& Parameters)
 	Combat->AdvanceBarrier(37.);
 	TestEqual(TEXT("Recover after thirty combat seconds"), Combat->Barrier, 15.f);
 
-	Combat->ApplyUpgrade(Choice::RiotGear);
-	TestTrue(TEXT("Fourth relic fits alongside starting equipment"), Combat->ApplyUpgrade(Choice::Blade));
-	for (int32 Rank = 0; Rank < 3; ++Rank) Combat->ApplyUpgrade(Choice::CloudTotem);
+	Combat->ApplyUpgrade(TEXT("RiotGear"));
+	TestTrue(TEXT("Fourth relic fits alongside starting equipment"), Combat->ApplyUpgrade(TEXT("Blade")));
+	for (int32 Rank = 0; Rank < 3; ++Rank) Combat->ApplyUpgrade(TEXT("CloudTotem"));
 	TestEqual(TEXT("Upgraded totem occupies one of five held relic slots"), Combat->Loadout.HeldRelics().Num(), 5);
-	TestFalse(TEXT("Recipe alone cannot evolve a device"), Combat->Loadout.CanTake(Choice::PulseDetonation));
-	for (int32 Rank = 1; Rank < 4; ++Rank) Combat->ApplyUpgrade(Choice::Heater);
+	TestFalse(TEXT("Recipe alone cannot evolve a device"), Combat->Loadout.CanTake(TEXT("PulseDetonation")));
+	for (int32 Rank = 1; Rank < 4; ++Rank) Combat->ApplyUpgrade(TEXT("Heater"));
 	FRandomStream Random(42);
-	TestTrue(TEXT("Ready evolution is reserved"), Combat->Loadout.Draw(true, Random).Contains(Choice::PulseDetonation));
-	Combat->ApplyUpgrade(Choice::PulseDetonation);
+	TestTrue(TEXT("Ready evolution is reserved"), Combat->Loadout.Draw(true, Random).Contains(TEXT("PulseDetonation")));
+	Combat->ApplyUpgrade(TEXT("PulseDetonation"));
 	TestEqual(TEXT("Evolution keeps the recipe's damage modifier"), Combat->Damage(12.f, ELeakDamage::Arts), 18.f);
-	TestEqual(TEXT("Evolution keeps the device in its slot"), Combat->Loadout.Rank(Choice::Heater), 4);
-	TestFalse(TEXT("An evolution cannot repeat"), Combat->Loadout.CanTake(Choice::PulseDetonation));
+	TestEqual(TEXT("Evolution keeps the device in its slot"), Combat->Loadout.Rank(TEXT("Heater")), 4);
+	TestFalse(TEXT("An evolution cannot repeat"), Combat->Loadout.CanTake(TEXT("PulseDetonation")));
 
-	for (int32 Rank = 1; Rank < 4; ++Rank) Combat->ApplyUpgrade(Choice::Sword);
-	for (int32 Rank = 0; Rank < 3; ++Rank) Combat->ApplyUpgrade(Choice::Ballista);
-	TestTrue(TEXT("Sixth relic fills the last relic slot"), Combat->ApplyUpgrade(Choice::FowlPate));
-	TestFalse(TEXT("Full relic slots block a seventh relic"), Combat->Loadout.CanTake(Choice::GaulishCoin));
-	const TArray<Choice> LastCard = {Choice::Ballista};
+	for (int32 Rank = 1; Rank < 4; ++Rank) Combat->ApplyUpgrade(TEXT("Sword"));
+	for (int32 Rank = 0; Rank < 3; ++Rank) Combat->ApplyUpgrade(TEXT("Ballista"));
+	TestTrue(TEXT("Sixth relic fills the last relic slot"), Combat->ApplyUpgrade(TEXT("FowlPate")));
+	TestFalse(TEXT("Full relic slots block a seventh relic"), Combat->Loadout.CanTake(TEXT("GaulishCoin")));
+	const TArray<FName> LastCard = {TEXT("Ballista")};
 	TestTrue(TEXT("Only the remaining legal card is dealt"), Combat->Loadout.Draw(false, Random) == LastCard);
-	Combat->ApplyUpgrade(Choice::Ballista);
-	Combat->ApplyUpgrade(Choice::PiercingVolley);
+	Combat->ApplyUpgrade(TEXT("Ballista"));
+	Combat->ApplyUpgrade(TEXT("PiercingVolley"));
 	TestFalse(TEXT("Maxed loadout exhausts supply"), Combat->Loadout.HasUpgrades());
 
 	FLeakLoadout Physical;
-	for (int32 Rank = 0; Rank < 4; ++Rank) Physical.Take(Choice::Ballista);
-	Physical.Take(Choice::Blade);
-	TestTrue(TEXT("Recipe obtained after level four also reserves evolution"), Physical.Draw(true, Random).Contains(Choice::PiercingVolley));
-	Physical.Take(Choice::PiercingVolley);
+	for (int32 Rank = 0; Rank < 4; ++Rank) Physical.Take(TEXT("Ballista"));
+	Physical.Take(TEXT("Blade"));
+	TestTrue(TEXT("Recipe obtained after level four also reserves evolution"), Physical.Draw(true, Random).Contains(TEXT("PiercingVolley")));
+	Physical.Take(TEXT("PiercingVolley"));
 	TestEqual(TEXT("Volley replaces ordinary bolt damage"), Physical.Ballista().Damage, 52.f);
 	FLeakLoadout Collector;
 	Collector.Initialize(1, {}, 35);
 	TestEqual(TEXT("Default record pickup radius"), Collector.ExperiencePickupRadius(), 150.);
 	for (int32 Rank = 1; Rank <= 3; ++Rank)
 	{
-		TestTrue(TEXT("Totem upgrades fit in one relic slot"), Collector.Take(Choice::CloudTotem));
+		TestTrue(TEXT("Totem upgrades fit in one relic slot"), Collector.Take(TEXT("CloudTotem")));
 		TestEqual(TEXT("Each rank extends pickup range"), Collector.ExperiencePickupRadius(), 150. + Rank * 60.);
-		TestFalse(TEXT("Totem occupies the relic slot"), Collector.CanTake(Choice::Blade));
+		TestFalse(TEXT("Totem occupies the relic slot"), Collector.CanTake(TEXT("Blade")));
 	}
-	TestFalse(TEXT("Maxed totem leaves the card pool"), Collector.CanTake(Choice::CloudTotem));
+	TestFalse(TEXT("Maxed totem leaves the card pool"), Collector.CanTake(TEXT("CloudTotem")));
 	return true;
 }
 
@@ -174,7 +173,7 @@ bool FLeakRunTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("First supply at %.2f combat seconds after %d kills"), Mode->Time(), Mode->KillCount()));
 	const double SupplyTime = Mode->Time();
 	const int32 SupplyKills = Mode->KillCount();
-	const TArray<ELeakUpgrade> Expected = {ELeakUpgrade::Heater, ELeakUpgrade::Blade, ELeakUpgrade::RiotGear};
+	const TArray<FName> Expected = {TEXT("Heater"), TEXT("Blade"), TEXT("RiotGear")};
 	TestTrue(TEXT("First offer has fixed choices"), Mode->Choices() == Expected);
 	Mode->Tick(5.f);
 	TestEqual(TEXT("Supply freezes clock"), Mode->Time(), SupplyTime);
@@ -183,7 +182,7 @@ bool FLeakRunTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Invalid submission keeps offer open"), Mode->State() == ELeakRunState::Supply);
 	Mode->ChooseUpgrade(0);
 	Mode->ChooseUpgrade(0);
-	TestEqual(TEXT("Only one altar upgrade is applied"), Pawn->Combat->Loadout.Rank(ELeakUpgrade::Heater), 2);
+	TestEqual(TEXT("Only one altar upgrade is applied"), Pawn->Combat->Loadout.Rank(TEXT("Heater")), 2);
 	TestEqual(TEXT("Only one level is spent"), Pawn->Combat->Level, 2);
 
 	// Keep the player alive while exercising normal spawning and combat up to extraction.
@@ -219,19 +218,19 @@ bool FLeakFullRunTest::RunTest(const FString& Parameters)
 	auto& Combat = *Pawn->Combat;
 	TestEqual(TEXT("Full run has six slots per item group"), Combat.Loadout.Slots(), 6);
 	TestEqual(TEXT("Eight minute clock"), Mode->Duration(), 480.);
-	TestFalse(TEXT("Starts without the altar"), Combat.Loadout.Has(ELeakUpgrade::Heater));
+	TestFalse(TEXT("Starts without the altar"), Combat.Loadout.Has(TEXT("Heater")));
 	Mode->Elapsed = 20.;
 	Mode->Tick(0.05f);
 	TestEqual(TEXT("No pulse before acquisition"), Combat.HeatWaveId, 0);
 	Combat.Experience = Combat.ExperienceNeeded();
 	Mode->Tick(0.05f);
-	if (!TestTrue(TEXT("First offer includes a new altar"), Mode->Choices().Contains(ELeakUpgrade::Heater))) return false;
-	Mode->ChooseUpgrade(Mode->Choices().Find(ELeakUpgrade::Heater));
+	if (!TestTrue(TEXT("First offer includes a new altar"), Mode->Choices().Contains(TEXT("Heater")))) return false;
+	Mode->ChooseUpgrade(Mode->Choices().Find(TEXT("Heater")));
 	TestTrue(TEXT("Altar starts its clock on acquisition"), Combat.WarningEnd > Mode->Time() + 8.);
-	for (int32 Rank = 1; Rank < 4; ++Rank) Combat.ApplyUpgrade(ELeakUpgrade::Heater, Mode->Time(), true);
-	Combat.ApplyUpgrade(ELeakUpgrade::RiotGear, Mode->Time(), true);
+	for (int32 Rank = 1; Rank < 4; ++Rank) Combat.ApplyUpgrade(TEXT("Heater"), Mode->Time(), true);
+	Combat.ApplyUpgrade(TEXT("RiotGear"), Mode->Time(), true);
 	FRandomStream Random(4247);
-	TestFalse(TEXT("Ready recipe initially waits for the chest"), Combat.Loadout.Draw(false, Random).Contains(ELeakUpgrade::PulseDetonation));
+	TestFalse(TEXT("Ready recipe initially waits for the chest"), Combat.Loadout.Draw(false, Random).Contains(TEXT("PulseDetonation")));
 
 	Mode->Elapsed = 60.;
 	Mode->Tick(0.05f);
@@ -246,7 +245,7 @@ bool FLeakFullRunTest::RunTest(const FString& Parameters)
 	{
 		for (FLeakSlugFragment& Enemy : Chunk.GetMutableFragmentView<FLeakSlugFragment>())
 		{
-			if (Enemy.Kind != ELeakEnemy::Defender) continue;
+			if (Enemy.Kind != TEXT("Defender")) continue;
 			++Defenders;
 			Enemy.Position = Pawn->GetActorLocation();
 			Mode->DamageSlug(Enemy, 100.f, Enemy.Position, ELeakDamage::Physical);
@@ -263,8 +262,8 @@ bool FLeakFullRunTest::RunTest(const FString& Parameters)
 	const double Opened = Mode->Time();
 	Mode->Tick(1.f);
 	TestEqual(TEXT("Chest freezes combat"), Mode->Time(), Opened);
-	if (!TestTrue(TEXT("Evolution takes reward priority"), Mode->Choices().Contains(ELeakUpgrade::PulseDetonation))) return false;
-	Mode->ChooseUpgrade(Mode->Choices().Find(ELeakUpgrade::PulseDetonation));
+	if (!TestTrue(TEXT("Evolution takes reward priority"), Mode->Choices().Contains(TEXT("PulseDetonation")))) return false;
+	Mode->ChooseUpgrade(Mode->Choices().Find(TEXT("PulseDetonation")));
 	TestEqual(TEXT("Free reward preserves XP"), Combat.Experience, Records);
 	TestEqual(TEXT("Free reward preserves level"), Combat.Level, Level);
 	TestEqual(TEXT("First evolution recorded"), Mode->FirstEvolution, Opened);
@@ -280,7 +279,7 @@ bool FLeakFullRunTest::RunTest(const FString& Parameters)
 	Mode->SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
 	{
 		for (const FLeakSlugFragment& Enemy : Chunk.GetFragmentView<FLeakSlugFragment>())
-			bFoundHound |= Enemy.Kind == ELeakEnemy::Hound;
+			bFoundHound |= Enemy.Kind == TEXT("Hound");
 	});
 	TestTrue(TEXT("Hounds enter at seven minutes"), bFoundHound);
 	Mode->Elapsed = 479.99;
@@ -317,11 +316,11 @@ bool FLeakOffscreenSpawnTest::RunTest(const FString& Parameters)
 
 	auto& Manager = World->GetSubsystem<UMassEntitySubsystem>()->GetMutableEntityManager();
 	Mode->SpawnGroup(Manager);
-	Mode->bFullRun = true;
+	Mode->ActiveRules = ULeakRunConfig::Get().Find(TEXT("Full"));
 	Mode->WaveIndex = 4;
 	Mode->Elapsed = 420.;
 	Mode->SpawnGroup(Manager);
-	int32 Expected = LeakRunRules(false).Waves[0].Batch + Mode->Wave().Batch;
+	int32 Expected = ULeakRunConfig::Get().Find(TEXT("Slice"))->Waves[0].Batch + Mode->Wave().Batch;
 #if !UE_BUILD_SHIPPING
 	Mode->PendingDeveloperSpawns = 3;
 	Mode->SpawnDeveloperBatch();
@@ -336,7 +335,7 @@ bool FLeakOffscreenSpawnTest::RunTest(const FString& Parameters)
 		const FVector Offset = Enemy.GroundPosition - Camera->GetComponentLocation();
 		const double X = FMath::Abs(FVector::DotProduct(Offset, Camera->GetRightVector()));
 		const double Y = FMath::Abs(FVector::DotProduct(Offset, Camera->GetUpVector()));
-		const double Radius = Mode->EnemyVisualRadii[int32(Enemy.Kind)];
+		const double Radius = Mode->EnemyVisualRadii[ULeakArenaConfig::Get().EnemyIndex(Enemy.Kind)];
 		TestTrue(TEXT("Whole enemy clears the rotated camera after obstacle correction"),
 			X > HalfWidth + Radius || Y > HalfHeight + Radius);
 	}
@@ -432,7 +431,7 @@ bool FLeakSnowfieldRoundTripTest::RunTest(const FString& Parameters)
 	Pawn->SetActorLocation(FVector(Drop.X + 210., Drop.Y, Start.Z));
 	Mode->Tick(0.05f);
 	TestEqual(TEXT("Record stays beyond the base radius"), Pawn->Combat->Experience, 0);
-	Pawn->Combat->Loadout.Take(ELeakUpgrade::CloudTotem);
+	Pawn->Combat->Loadout.Take(TEXT("CloudTotem"));
 	Mode->Tick(0.1f);
 	TestEqual(TEXT("Totem reaches an existing record at its boundary"), Pawn->Combat->Experience, 1);
 	Mode->Tick(0.3f);
@@ -457,7 +456,7 @@ bool FLeakMovementTest::RunTest(const FString& Parameters)
 		auto* Animation = Pawn->FindComponentByClass<USpineSkeletonAnimationComponent>();
 		if (!TestNotNull(TEXT("Talulah animation"), Animation)) return true;
 		Mode->Tick(0.1f);
-		Mode->StartRun(false);
+		Mode->StartRun(TEXT("Slice"));
 		const FKey Keys[] = { EKeys::W, EKeys::A, EKeys::S, EKeys::D };
 		const FVector2D ScreenDirections[] = { {0, -1}, {-1, 0}, {0, 1}, {1, 0} };
 		for (const double Yaw : {0., 125.})
@@ -508,7 +507,7 @@ bool FLeakRestartTest::RunTest(const FString& Parameters)
 		ALeakArenaPawn* Pawn = Cast<ALeakArenaPawn>(World->GetFirstPlayerController()->GetPawn());
 		if (!TestNotNull(TEXT("Default map uses arena rules"), Mode) || !TestNotNull(TEXT("Default pawn"), Pawn)) return true;
 		Mode->Tick(0.f);
-		Mode->StartRun(false);
+		Mode->StartRun(TEXT("Slice"));
 		Pawn->Combat->Health = 0.f;
 		Mode->Tick(0.1f);
 		TestTrue(TEXT("Zero health ends run"), Mode->State() == ELeakRunState::Defeat);
@@ -530,7 +529,7 @@ bool FLeakRestartTest::RunTest(const FString& Parameters)
 					if (!NewMode || NewMode == OldMode.Get() || NewMode->Time() <= 0.) return false;
 					ALeakArenaPawn* NewPawn = CastChecked<ALeakArenaPawn>(NewWorld->GetFirstPlayerController()->GetPawn());
 					TestEqual(TEXT("Fresh health"), NewPawn->Combat->Health, 100.f);
-					TestEqual(TEXT("Fresh equipment"), NewPawn->Combat->Loadout.Rank(ELeakUpgrade::Heater), 1);
+					TestEqual(TEXT("Fresh equipment"), NewPawn->Combat->Loadout.Rank(TEXT("Heater")), 1);
 					TestEqual(TEXT("Fresh kill count"), NewMode->KillCount(), 0);
 					TestTrue(TEXT("Fresh combat clock"), NewMode->State() == ELeakRunState::Combat && NewMode->Time() < 2.);
 					return true;

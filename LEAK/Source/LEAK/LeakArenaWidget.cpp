@@ -100,16 +100,15 @@ void ULeakSpawnButton::Summon()
 #endif
 }
 
-void ULeakChoiceButton::Configure(ULeakArenaWidget* Widget, int32 Index)
+void ULeakChoiceButton::Configure(FSimpleDelegate InAction)
 {
-	Arena = Widget;
-	ChoiceIndex = Index;
+	Action = MoveTemp(InAction);
 	OnClicked.AddUniqueDynamic(this, &ULeakChoiceButton::Choose);
 }
 
 void ULeakChoiceButton::Choose()
 {
-	if (Arena) Arena->Select(ChoiceIndex);
+	Action.ExecuteIfBound();
 }
 
 void ULeakArenaWidget::NativeOnInitialized()
@@ -145,7 +144,7 @@ void ULeakArenaWidget::NativeOnInitialized()
 	AddPair(Hud, WaveStatus, Clock);
 	auto* OperatorRow = WidgetTree->ConstructWidget<UHorizontalBox>();
 	Hud->AddChildToVerticalBox(OperatorRow)->SetPadding(Config.OperatorRowPadding);
-	auto* Portrait = MakeHudIcon(WidgetTree, ULeakItemConfig::Get().PortraitIcon, Config.PortraitSize);
+	Portrait = MakeHudIcon(WidgetTree, ULeakItemConfig::Get().PortraitIcon, Config.PortraitSize);
 	OperatorRow->AddChildToHorizontalBox(Portrait)->SetVerticalAlignment(VAlign_Center);
 	auto* Vitals = WidgetTree->ConstructWidget<UVerticalBox>();
 	auto* VitalsSlot = OperatorRow->AddChildToHorizontalBox(Vitals);
@@ -215,7 +214,7 @@ void ULeakArenaWidget::NativeOnInitialized()
 	for (int32 Index = 0; Index < FMath::Max(2, ULeakItemConfig::Get().OfferLimit()); ++Index)
 	{
 		auto* Button = WidgetTree->ConstructWidget<ULeakChoiceButton>();
-		Button->Configure(this, Index);
+		Button->Configure(FSimpleDelegate::CreateUObject(this, &ULeakArenaWidget::Select, Index));
 		FButtonStyle CardStyle = Button->GetStyle();
 		CardStyle.SetNormal(FSlateColorBrush(Config.CardNormal));
 		CardStyle.SetHovered(FSlateColorBrush(Config.SignalYellow));
@@ -294,7 +293,7 @@ void ULeakArenaWidget::BuildDeveloperPanel(UOverlay* Root)
 		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
 		Label->SetFontSize(Config.DeveloperFont);
 		Label->SetColorAndOpacity(FSlateColor(Config.DeveloperText));
-		Label->SetText(FText::FromString(FString::Format(*Config.SpawnButton, FStringFormatNamedArguments{{TEXT("count"), Count}, {TEXT("enemy"), ULeakArenaConfig::Get().Slug.Name}})));
+		Label->SetText(FText::FromString(FString::Format(*Config.SpawnButton, FStringFormatNamedArguments{{TEXT("count"), Count}, {TEXT("enemy"), ULeakArenaConfig::Get().Enemy(ULeakArenaConfig::Get().DefaultEnemy).Name}})));
 		Button->SetContent(Label);
 		SpawnControls->AddChildToVerticalBox(Button)->SetPadding(Config.SpawnButtonPadding);
 	}
@@ -391,7 +390,7 @@ void ULeakArenaWidget::UpdateInventoryFeedback()
 	}
 }
 
-void ULeakArenaWidget::FillCardRecipes(UVerticalBox* Box, const FLeakLoadout& Loadout, ELeakUpgrade Choice)
+void ULeakArenaWidget::FillCardRecipes(UVerticalBox* Box, const FLeakLoadout& Loadout, FName Choice)
 {
 	const auto& Items = ULeakItemConfig::Get();
 	const auto& Hud = ULeakHudConfig::Get();
@@ -406,7 +405,7 @@ void ULeakArenaWidget::FillCardRecipes(UVerticalBox* Box, const FLeakLoadout& Lo
 		auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
 		Box->AddChildToVerticalBox(Row)->SetPadding(Hud.RowPadding);
 		TArray<FString> Missing;
-		auto AddIngredient = [&](ELeakUpgrade Id, int32 RequiredRank)
+		auto AddIngredient = [&](FName Id, int32 RequiredRank)
 		{
 			const int32 AfterPick = Loadout.Rank(Id) + (Choice == Id ? 1 : 0);
 			auto* Icon = MakeHudIcon(WidgetTree, FLeakLoadout::IconAsset(Id), Hud.InventoryIconSize);
@@ -445,12 +444,34 @@ void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComp
 #if !UE_BUILD_SHIPPING
 	RefreshDeveloperPanel(Mode);
 #endif
+	if (Mode.State() == ELeakRunState::SelectMode)
+	{
+		if (!MainMenu)
+		{
+			HudStrip->SetVisibility(ESlateVisibility::Collapsed);
+			Panel->SetVisibility(ESlateVisibility::Collapsed);
+			BuildMainMenu(Mode.GetSnowfield()->CurrentMapIndex());
+		}
+		LastState = int32(ELeakRunState::SelectMode);
+		return;
+	}
+	if (MainMenu)
+	{
+		MainMenu->RemoveFromParent();
+		MainMenu = nullptr;
+	}
 	const int32 Remaining = FMath::CeilToInt(Mode.Duration() - Mode.Time());
-	const auto& SkillConfig = ULeakItemConfig::Get().Skill;
+	const auto& SkillConfig = Combat.Skill();
+	if (Combat.Operator && DisplayedOperator != Combat.Operator->Id)
+	{
+		DisplayedOperator = Combat.Operator->Id;
+		SetLoadoutTexture(Portrait, Combat.Operator->Portrait(), Config.PortraitSize);
+		SetLoadoutTexture(SkillIcon, SkillConfig.Icon, Config.SkillIconSize);
+	}
 	const int32 Charge = FMath::Clamp(FMath::FloorToInt(SkillConfig.ChargeSeconds - (Combat.SkillReadyAt - Mode.Time()) * Combat.SkillChargeRate()), 0, SkillConfig.ChargeSeconds);
 	const bool bReady = Combat.IsSkillReady(Mode.Time());
-	const FString Skill = Combat.IsCasting() ? Config.Casting : bReady ? Config.SkillReady : FString::Printf(TEXT("%d/%d"), Charge, SkillConfig.ChargeSeconds);
-	if (Mode.State() != ELeakRunState::SelectMode && LastRewardRevision != Mode.RewardRevision)
+	const FString Skill = Combat.IsCasting() ? Config.Casting : bReady ? FString::Format(*Config.SkillReady, FStringFormatNamedArguments{{TEXT("key"), ULeakArenaConfig::Get().CastKey.GetDisplayName().ToString()}}) : FString::Printf(TEXT("%d/%d"), Charge, SkillConfig.ChargeSeconds);
+	if (LastRewardRevision != Mode.RewardRevision)
 	{
 		const bool bAnimate = LastState != INDEX_NONE && LastState != int32(ELeakRunState::SelectMode);
 		RefreshInventory(Combat.Loadout, bAnimate);
@@ -472,8 +493,7 @@ void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComp
 	if (LastState == int32(Mode.State()) && LastRewardRevision == Mode.RewardRevision) return;
 	LastState = int32(Mode.State());
 	LastRewardRevision = Mode.RewardRevision;
-	const bool bSelect = Mode.State() == ELeakRunState::SelectMode;
-	HudStrip->SetVisibility(bSelect ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	HudStrip->SetVisibility(ESlateVisibility::HitTestInvisible);
 	if (Mode.State() == ELeakRunState::Combat)
 	{
 		Panel->SetVisibility(ESlateVisibility::Collapsed);
@@ -481,9 +501,7 @@ void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComp
 	}
 	Panel->SetVisibility(ESlateVisibility::Visible);
 	const bool bSupply = Mode.State() == ELeakRunState::Supply || Mode.State() == ELeakRunState::Chest;
-	if (bSelect)
-		Heading->SetText(FText::FromString(FString::Format(*Config.SelectHeading, FStringFormatNamedArguments{{TEXT("map"), Mode.GetSnowfield()->MapName()}})));
-	else if (Mode.State() == ELeakRunState::Chest)
+	if (Mode.State() == ELeakRunState::Chest)
 		Heading->SetText(FText::FromString(Config.ChestHeading));
 	else if (bSupply)
 		Heading->SetText(FText::FromString(Config.SupplyHeading));
@@ -501,21 +519,21 @@ void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComp
 	}
 	for (int32 Index = 0; Index < Buttons.Num(); ++Index)
 	{
-		const bool bVisible = bSelect ? Index < 2 : bSupply ? Mode.Choices().IsValidIndex(Index) : Index == 0;
+		const bool bVisible = bSupply ? Mode.Choices().IsValidIndex(Index) : Index < 2;
 		Buttons[Index]->SetVisibility(bVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		if (!bVisible) continue;
 		ChoiceRecipes[Index]->ClearChildren();
-		FString Label = Config.Restart;
+		FString Label;
 		if (bSupply)
 		{
-			const ELeakUpgrade Choice = Mode.Choices()[Index];
+			const FName Choice = Mode.Choices()[Index];
 			Label = Combat.Loadout.Describe(Choice);
 			SetLoadoutTexture(ChoiceIcons[Index], FLeakLoadout::IconAsset(Choice), Config.CardIconSize);
 			FillCardRecipes(ChoiceRecipes[Index], Combat.Loadout, Choice);
 		}
 		else
 		{
-			if (bSelect) Label = LeakRunRules(Index == 0).DisplayName;
+			Label = Index == 0 ? Config.Restart : Config.ReturnToMenu;
 			ChoiceIcons[Index]->SetVisibility(ESlateVisibility::Collapsed);
 		}
 		FString Title, Detail;
@@ -530,9 +548,8 @@ void ULeakArenaWidget::Select(int32 Index)
 {
 	if (ALeakArenaMode* Mode = GetWorld()->GetAuthGameMode<ALeakArenaMode>())
 	{
-		if (Mode->State() == ELeakRunState::SelectMode && Index < 2) Mode->StartRun(Index == 0);
-		else if (Mode->State() == ELeakRunState::Supply || Mode->State() == ELeakRunState::Chest) Mode->ChooseUpgrade(Index);
-		else if (Index == 0) Mode->RestartRun();
+		if (Mode->State() == ELeakRunState::Supply || Mode->State() == ELeakRunState::Chest) Mode->ChooseUpgrade(Index);
+		else if (Index == 0 || Index == 1) Mode->RestartRun(/*bReturnToMenu=*/Index == 1);
 	}
 }
 

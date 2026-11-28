@@ -1,15 +1,9 @@
 #include "LeakArenaMode.h"
 #include "ProceduralMeshComponent.h"
+#include "LeakVisualConfig.h"
 
 namespace LeakAttackVisuals
 {
-const FLinearColor FlameEdge(0.52f, 0.045f, 0.008f);
-const FLinearColor Flame(1.f, 0.30f, 0.025f);
-const FLinearColor Gold(1.f, 0.72f, 0.13f);
-const FLinearColor HotCore(1.f, 0.98f, 0.74f);
-const FLinearColor SteelEdge(0.025f, 0.08f, 0.14f);
-const FLinearColor Steel(0.24f, 0.73f, 0.89f);
-
 struct FAttackGeometry
 {
 	TArray<FVector> Vertices;
@@ -33,7 +27,7 @@ struct FAttackGeometry
 
 	void Ring(const FVector& Center, double Radius, double Width, const FLinearColor& Outer, const FLinearColor& Inner)
 	{
-		constexpr int32 Segments = 48;
+		const int32 Segments = FMath::Clamp(ULeakVisualConfig::Get().RingSegments, 3, 512);
 		const double InnerRadius = FMath::Max(0., Radius - Width);
 		FVector Prev = FVector::ForwardVector;
 		for (int32 I = 1; I <= Segments; ++I)
@@ -46,34 +40,32 @@ struct FAttackGeometry
 		}
 	}
 
-	void Fireball(const FLeakFireShot& Shot, double Time)
+	void ProjectileLayers(const TArray<FLeakDartLayer>& Layers, const FVector& Tip, const FVector& Direction, double Flicker)
 	{
-		const FVector& D = Shot.Direction;
-		const FVector Tip = Shot.Position;
-		const FVector Side(-D.Y, D.X, 0.);
-		const double Flicker = FMath::Sin(Time * 26. + D.Y * 8.);
-		Dart(Tip, D, 155. + 10. * Flicker, 27., 22., Gold, FlameEdge, Flame.CopyWithNewOpacity(0.));
-		Dart(Tip - D * 12. + Side * 8., D, 85. + 9. * Flicker, 22., 11., Gold, Flame, Flame.CopyWithNewOpacity(0.));
-		Dart(Tip - D * 3., D, 96., 22., 13., HotCore, Gold, Flame);
-		Dart(Tip - D * 8., D, 55., 15., 7., FLinearColor::White, HotCore, Gold);
+		const auto& Style = ULeakVisualConfig::Get();
+		const FVector Side(-Direction.Y, Direction.X, 0.);
+		for (const auto& Layer : Layers)
+		{
+			Dart(Tip - Direction * Layer.Back + Side * Layer.Side, Direction,
+				Layer.Length + Layer.FlickerLength * Flicker, Layer.Shoulder, Layer.HalfWidth, Style.Tint(Layer.Nose),
+				Style.Tint(Layer.Edge).CopyWithNewOpacity(Layer.EdgeAlpha), Style.Tint(Layer.Tail).CopyWithNewOpacity(Layer.TailAlpha));
+		}
 	}
 
 	void CrossbowBolt(const FLeakBolt& Bolt)
 	{
-		const FVector& Tip = Bolt.Position;
+		const auto& Style = ULeakVisualConfig::Get();
 		const FVector& D = Bolt.Direction;
 		const FVector Side(-D.Y, D.X, 0.);
-		Dart(Tip - D * 60., D, 88., 25., 11., Steel, Steel.CopyWithNewOpacity(0.55f), Steel.CopyWithNewOpacity(0.));
+		const FLinearColor SteelEdge = Style.Tint(TEXT("SteelEdge"));
 		for (double Sign : {-1., 1.})
 		{
-			const FVector Tail = Tip - D * 109. + Side * (Sign * 14.);
-			const FVector Root = Tip - D * 74.;
-			Dart(Root, (Root - Tail).GetSafeNormal(), (Root - Tail).Size(), 22., 5., SteelEdge, Steel, SteelEdge);
+			const FVector Tail = Bolt.Position - D * Style.BoltFinTail.X + Side * (Sign * Style.BoltFinTail.Y);
+			const FVector Root = Bolt.Position - D * Style.BoltFinRoot;
+			Dart(Root, (Root - Tail).GetSafeNormal(), (Root - Tail).Size(), Style.BoltFinShoulder, Style.BoltFinHalfWidth,
+				SteelEdge, Style.Tint(TEXT("Steel")), SteelEdge);
 		}
-		Dart(Tip, D, 112., 70., 6., SteelEdge, SteelEdge, Steel);
-		Dart(Tip - D * 10., D, 93., 62., 2.5, FLinearColor::White, Steel, Steel);
-		Dart(Tip, D, 47., 34., 16., FLinearColor::White, SteelEdge, SteelEdge);
-		Dart(Tip - D * 3., D, 35., 27., 10., FLinearColor::White, Steel, SteelEdge);
+		ProjectileLayers(Style.BoltLayers, Bolt.Position, D, 0.);
 	}
 
 	void Submit(UProceduralMeshComponent& Mesh) const
@@ -103,6 +95,12 @@ void ALeakArenaMode::UpdateAttackVisuals(const ALeakArenaPawn& Pawn)
 	using namespace LeakAttackVisuals;
 	const ULeakCombatComponent& Combat = *Pawn.Combat;
 	const FVector Origin = Pawn.GetActorLocation();
+	const auto& Style = ULeakVisualConfig::Get();
+	const FLinearColor FlameEdge = Style.Tint(TEXT("FlameEdge"));
+	const FLinearColor Flame = Style.Tint(TEXT("Flame"));
+	const FLinearColor Gold = Style.Tint(TEXT("Gold"));
+	const FLinearColor HotCore = Style.Tint(TEXT("HotCore"));
+	const FLinearColor Steel = Style.Tint(TEXT("Steel"));
 	FAttackGeometry Effects;
 	for (const FLeakEmber& Ember : Combat.Embers)
 	{
@@ -113,40 +111,74 @@ void ALeakArenaMode::UpdateAttackVisuals(const ALeakArenaPawn& Pawn)
 		Effects.Ring(Origin, 75., 8., Gold, FlameEdge);
 	if (Combat.WaveRadius > 0.)
 		Effects.Ring(Combat.HeatCenter, Combat.WaveRadius, 24., Gold, Flame.CopyWithNewOpacity(0.08f));
-	if (Combat.IsCasting())
+	if (Combat.UsesFireWaves() && Combat.IsCasting())
 	{
 		const FVector Tip = Origin + Combat.CastDirection * 400.;
 		Effects.Dart(Tip, Combat.CastDirection, 400., 48., 4., Gold, Flame, Flame.CopyWithNewOpacity(0.1f));
 		Effects.Dart(Tip, Combat.CastDirection, 45., 32., 12., Gold, Flame, FlameEdge);
 	}
 
+	if (FlameUntil > Elapsed)
+	{
+		const FVector Along = (FlameEnd - FlameStart).GetSafeNormal2D();
+		const FVector Side(-Along.Y * FlameWidth * 0.5, Along.X * FlameWidth * 0.5, 0.);
+		Effects.Quad(FlameStart - Side, FlameStart + Side, FlameEnd + Side, FlameEnd - Side,
+			HotCore, HotCore, Flame.CopyWithNewOpacity(0.25f), Flame.CopyWithNewOpacity(0.25f));
+	}
+	if (ScorchUntil > Elapsed) Effects.Ring(ScorchCenter, 80., 8., Flame, FlameEdge);
+	for (const auto& Charge : Charges) Effects.Ring(Charge.Position, 48., 6., Flame, HotCore);
 	if (SlashVisibleUntil > Elapsed)
 	{
-		const double Progress = FMath::Clamp(1. - (SlashVisibleUntil - Elapsed) / SlashTrailDuration, 0., 1.);
+		const double Progress = FMath::Clamp(1. - (SlashVisibleUntil - Elapsed) / FMath::Max(UE_DOUBLE_SMALL_NUMBER, Style.SlashSeconds), 0., 1.);
 		const double Head = FMath::Min(1., 0.5 + 1.5 * Progress);
 		const double Tail = Progress * Progress;
 		const FLinearColor Rim = HotCore.CopyWithNewOpacity(1. - Progress);
 		const FLinearColor Inner = Flame.CopyWithNewOpacity(0.28 * (1. - Progress));
 		FVector PrevOuter, PrevInner;
-		for (int32 I = 0; I <= 20; ++I)
+		const int32 Segments = FMath::Clamp(Style.SlashSegments, 1, 512);
+		for (int32 I = 0; I <= Segments; ++I)
 		{
-			const double T = I / 20.;
+			const double T = double(I) / Segments;
 			const double Sweep = FMath::Lerp(Tail, Head, T);
 			const FVector Dir = SlashDirection.RotateAngleAxis(FMath::Lerp(-SlashHalfAngle, SlashHalfAngle, Sweep), FVector::UpVector);
-			const double Reach = SlashReach * (0.72 + 0.28 * FMath::Sin(UE_PI * Sweep));
+			const double Reach = SlashReach * (Style.SlashReachFraction + (1. - Style.SlashReachFraction) * FMath::Sin(UE_PI * Sweep));
 			const FVector Outer = SlashOrigin + Dir * Reach;
-			const FVector Inside = Outer - Dir * (2. + 20. * FMath::Sin(UE_PI * T));
+			const FVector Inside = Outer - Dir * (Style.SlashTipWidth + Style.SlashWidth * FMath::Sin(UE_PI * T));
 			if (I > 0) Effects.Quad(PrevInner, PrevOuter, Outer, Inside, Inner, Rim, Rim, Inner);
 			PrevInner = Inside;
 			PrevOuter = Outer;
 		}
 	}
 
-	for (const FLeakFireShot& Shot : Shots) Effects.Fireball(Shot, Elapsed);
-	for (const FLeakBolt& Bolt : Bolts) Effects.CrossbowBolt(Bolt);
+	for (const FLeakFireShot& Shot : Shots)
+	{
+		const double Flicker = FMath::Sin(Elapsed * Style.FlickerRate + Shot.Direction.Y * Style.FlickerDirectionPhase);
+		Effects.ProjectileLayers(Style.FireLayers, Shot.Position, Shot.Direction, Flicker);
+	}
+	for (const FLeakBolt& Bolt : Bolts)
+	{
+		switch (Bolt.Projectile)
+		{
+		case ELeakProjectile::GuardianRound:
+			Effects.Dart(Bolt.Position, Bolt.Direction, 46., 5., 3., HotCore, Gold, FlameEdge);
+			break;
+		case ELeakProjectile::Tenzin:
+			for (double Angle : {-30., 30.})
+				Effects.Dart(Bolt.Position, Bolt.Direction.RotateAngleAxis(Angle, FVector::UpVector),
+					48., 24., 8., FLinearColor::White, Steel, Steel.CopyWithNewOpacity(0.15f));
+			break;
+		case ELeakProjectile::WolfBlade:
+			Effects.Dart(Bolt.Position, Bolt.Direction, 65., 18., 11., FLinearColor::White,
+				Steel, Steel.CopyWithNewOpacity(0.15f));
+			break;
+		default:
+			Effects.CrossbowBolt(Bolt);
+			break;
+		}
+	}
 	for (const FLeakFlash& Flash : Blasts)
 	{
-		const double Fade = FMath::Clamp((Flash.Expires - Elapsed) / FLeakFlash::Lifetime, 0., 1.);
+		const double Fade = FMath::Clamp((Flash.Expires - Elapsed) / FMath::Max(UE_DOUBLE_SMALL_NUMBER, Style.FlashSeconds), 0., 1.);
 		const FLinearColor Edge = (Flash.bBoltHit ? Steel : Flame).CopyWithNewOpacity(Fade);
 		if (!Flash.bBoltHit)
 			Effects.Ring(Flash.Position, Flash.Radius * (1. - 0.75 * Fade * Fade), 18. * Fade, Gold.CopyWithNewOpacity(Fade), Edge);

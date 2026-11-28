@@ -13,6 +13,15 @@ class ULeakHudConfig : public UObject
 public:
 	static const ULeakHudConfig& Get() { return *GetDefault<ULeakHudConfig>(); }
 
+	UPROPERTY(Config) FVector2D MenuDesignSize;
+	UPROPERTY(Config) FString MenuBackground;
+	UPROPERTY(Config) FColor MenuInk;
+	UPROPERTY(Config) FColor MenuPaper;
+	UPROPERTY(Config) FColor MenuMuted;
+	UPROPERTY(Config) FColor MenuSignal;
+	UPROPERTY(Config) FColor MenuSecondary;
+	UPROPERTY(Config) FColor MenuSecondaryHover;
+	UPROPERTY(Config) FColor MenuPrimaryPressed;
 	UPROPERTY(Config) FString EquipmentLabel;
 	UPROPERTY(Config) FString RelicsLabel;
 	UPROPERTY(Config) FString RankedItem;
@@ -23,7 +32,7 @@ public:
 	UPROPERTY(Config) FString WaveStatus;
 	UPROPERTY(Config) FString SkillStatus;
 	UPROPERTY(Config) FString BarrierValue;
-	UPROPERTY(Config) FString SelectHeading;
+	UPROPERTY(Config) FString ReturnToMenu;
 	UPROPERTY(Config) FString ChestHeading;
 	UPROPERTY(Config) FString SupplyHeading;
 	UPROPERTY(Config) FString RecipeTarget;
