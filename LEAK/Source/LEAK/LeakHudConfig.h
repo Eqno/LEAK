@@ -13,7 +13,6 @@ class ULeakHudConfig : public UObject
 public:
 	static const ULeakHudConfig& Get() { return *GetDefault<ULeakHudConfig>(); }
 
-	UPROPERTY(Config) FString HealthLabel;
 	UPROPERTY(Config) FString EquipmentLabel;
 	UPROPERTY(Config) FString RelicsLabel;
 	UPROPERTY(Config) FString RankedItem;
@@ -21,15 +20,18 @@ public:
 	UPROPERTY(Config) FString EmptyInventory;
 	UPROPERTY(Config) FString Casting;
 	UPROPERTY(Config) FString SkillReady;
-	UPROPERTY(Config) FString MaxLevel;
 	UPROPERTY(Config) FString WaveStatus;
-	UPROPERTY(Config) FString LevelLabel;
-	UPROPERTY(Config) FString ExperienceLabel;
 	UPROPERTY(Config) FString SkillStatus;
 	UPROPERTY(Config) FString BarrierValue;
 	UPROPERTY(Config) FString SelectHeading;
 	UPROPERTY(Config) FString ChestHeading;
 	UPROPERTY(Config) FString SupplyHeading;
+	UPROPERTY(Config) FString RecipeTarget;
+	UPROPERTY(Config) FString RecipeMissingItem;
+	UPROPERTY(Config) FString RecipeMissingRanks;
+	UPROPERTY(Config) FString RecipeRemaining;
+	UPROPERTY(Config) FString RecipeReadyAfterPick;
+	UPROPERTY(Config) FString RecipeComplete;
 	UPROPERTY(Config) FString Victory;
 	UPROPERTY(Config) FString Defeat;
 	UPROPERTY(Config) FString ResultStats;
@@ -47,6 +49,10 @@ public:
 	UPROPERTY(Config) int32 DeveloperFont;
 	UPROPERTY(Config) float PortraitSize;
 	UPROPERTY(Config) float InventoryIconSize;
+	UPROPERTY(Config) float InventoryIconInset;
+	UPROPERTY(Config) float InventoryIconSpacing;
+	UPROPERTY(Config) float InventoryFadeSeconds;
+	UPROPERTY(Config) float InventoryHighlightSeconds;
 	UPROPERTY(Config) float SkillIconSize;
 	UPROPERTY(Config) FString SkillReadyMarkerIcon;
 	UPROPERTY(Config) float CardIconSize;
@@ -56,8 +62,6 @@ public:
 	UPROPERTY(Config) float BarWidth;
 	UPROPERTY(Config) float HealthBarHeight;
 	UPROPERTY(Config) float ExperienceBarHeight;
-	UPROPERTY(Config) float InventoryWrapWidth;
-	UPROPERTY(Config) float ResultWrapWidth;
 	UPROPERTY(Config) FLinearColor PanelInk;
 	UPROPERTY(Config) FLinearColor SecondaryText;
 	UPROPERTY(Config) FLinearColor RecordLime;
@@ -77,8 +81,6 @@ public:
 	UPROPERTY(Config) FMargin VitalsRowPadding;
 	UPROPERTY(Config) FMargin OperatorRowPadding;
 	UPROPERTY(Config) FMargin IconLabelPadding;
-	UPROPERTY(Config) FMargin BarPadding;
-	UPROPERTY(Config) FMargin LevelPadding;
 	UPROPERTY(Config) FMargin RowPadding;
 	UPROPERTY(Config) FMargin InventoryPadding;
 	UPROPERTY(Config) FMargin MenuPadding;
@@ -89,9 +91,6 @@ public:
 	UPROPERTY(Config) FMargin MapButtonPadding;
 	UPROPERTY(Config) FMargin EnemyCountPadding;
 	UPROPERTY(Config) FMargin SpawnButtonPadding;
-	UPROPERTY(Config) FMargin GroupPadding;
-	UPROPERTY(Config) FMargin ItemLabelPadding;
-	UPROPERTY(Config) FVector2D ItemSpacing;
 	UPROPERTY(Config) float MarkerMargin;
 	UPROPERTY(Config) float MarkerLineWidth;
 	UPROPERTY(Config) float ArrowLength;

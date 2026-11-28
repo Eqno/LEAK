@@ -124,12 +124,11 @@ public:
 	static const ULeakItemConfig& Get();
 	const FLeakItemArt& Item(ELeakUpgrade Id) const;
 	int32 MaxRank(const FLeakPoolEntry& Entry) const;
+	int32 RequiredDeviceRank(const FLeakRecipe& Recipe) const;
 	int32 OfferLimit() const { return FMath::Clamp(ChoicesPerOffer, 1, FMath::Max(1, Items.Num())); }
 	UPROPERTY(Config) int32 ChoicesPerOffer;
 	UPROPERTY(Config) ELeakUpgrade ChestFallback;
 	UPROPERTY(Config) int32 EvolutionWaitLevels;
-	UPROPERTY(Config) FString DeviceHint;
-	UPROPERTY(Config) FString RelicHint;
 	UPROPERTY(Config) FString EmberHint;
 	UPROPERTY(Config) FString UnlimitedPierce;
 	UPROPERTY(Config) FString LimitedPierce;

@@ -9,12 +9,14 @@ class ALeakArenaMode;
 class ULeakArenaWidget;
 class UBorder;
 class UImage;
+class UHorizontalBox;
 class ULeakCombatComponent;
 class UOverlay;
 class UProgressBar;
 class UTextBlock;
 class UVerticalBox;
 struct FLeakLoadout;
+enum class ELeakUpgrade : uint8;
 
 UCLASS()
 class ULeakSpawnButton : public UButton
@@ -61,7 +63,18 @@ private:
 	friend class ULeakChoiceButton;
 	UFUNCTION() void SwitchMap();
 	void Select(int32 Index);
-	void FillInventory(UVerticalBox* Box, const FLeakLoadout& Loadout);
+	void RefreshInventory(const FLeakLoadout& Loadout, bool bAnimate);
+	void FillCardRecipes(UVerticalBox* Box, const FLeakLoadout& Loadout, ELeakUpgrade Choice);
+	void UpdateInventoryFeedback();
+	struct FInventoryTile
+	{
+		TWeakObjectPtr<UBorder> Frame;
+		ELeakUpgrade DisplayId{};
+		int32 Rank = 0;
+		double FeedbackStart = -1.;
+		bool bFadeIcon = false;
+	};
+	TMap<ELeakUpgrade, FInventoryTile> InventoryTiles;
 
 #if !UE_BUILD_SHIPPING
 	void BuildDeveloperPanel(UOverlay* Root);
@@ -79,20 +92,18 @@ private:
 	UPROPERTY() TObjectPtr<UBorder> HudStrip;
 	UPROPERTY() TObjectPtr<UTextBlock> WaveStatus;
 	UPROPERTY() TObjectPtr<UTextBlock> Clock;
-	UPROPERTY() TObjectPtr<UTextBlock> HealthValue;
-	UPROPERTY() TObjectPtr<UTextBlock> LevelLabel;
-	UPROPERTY() TObjectPtr<UTextBlock> ExperienceValue;
+	UPROPERTY() TObjectPtr<UTextBlock> BarrierLabel;
 	UPROPERTY() TObjectPtr<UTextBlock> SkillStatus;
 	UPROPERTY() TObjectPtr<UImage> SkillIcon;
 	UPROPERTY() FSlateBrush SkillReadyMarker;
-	UPROPERTY() TObjectPtr<UBorder> InventoryPanel;
-	UPROPERTY() TObjectPtr<UVerticalBox> HudInventory;
-	UPROPERTY() TObjectPtr<UVerticalBox> ResultInventory;
+	UPROPERTY() TObjectPtr<UHorizontalBox> EquipmentRow;
+	UPROPERTY() TObjectPtr<UHorizontalBox> RelicRow;
 	UPROPERTY() TObjectPtr<UBorder> Panel;
 	UPROPERTY() TObjectPtr<UTextBlock> Heading;
 	UPROPERTY() TArray<TObjectPtr<UButton>> Buttons;
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> Captions;
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> ChoiceDetails;
+	UPROPERTY() TArray<TObjectPtr<UVerticalBox>> ChoiceRecipes;
 	UPROPERTY() TArray<TObjectPtr<UImage>> ChoiceIcons;
 	int32 LastState = INDEX_NONE;
 	int32 LastRewardRevision = INDEX_NONE;

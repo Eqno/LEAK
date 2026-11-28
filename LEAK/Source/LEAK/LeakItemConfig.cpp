@@ -23,3 +23,10 @@ int32 ULeakItemConfig::MaxRank(const FLeakPoolEntry& Entry) const
 	default: return Entry.MaxRank;
 	}
 }
+
+int32 ULeakItemConfig::RequiredDeviceRank(const FLeakRecipe& Recipe) const
+{
+	const auto* Device = Equipment.FindByPredicate([&](const FLeakPoolEntry& Entry) { return Entry.Id == Recipe.Device; });
+	if (!Device) return INDEX_NONE;
+	return FMath::Max(1, Recipe.DeviceRank > 0 ? Recipe.DeviceRank : MaxRank(*Device));
+}

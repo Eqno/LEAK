@@ -4,6 +4,7 @@
 
 struct FLeakHeldItem
 {
+	ELeakUpgrade BaseId;
 	ELeakUpgrade Id;
 	FString Label;
 };

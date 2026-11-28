@@ -65,8 +65,8 @@ bool FLeakLoadout::CanTake(ELeakUpgrade Choice) const
 	for (const FLeakRecipe& Recipe : Config.Recipes)
 	{
 		if (Choice != Recipe.Upgrade) continue;
-		const auto* Device = Config.Equipment.FindByPredicate([&](const FLeakPoolEntry& Entry) { return Entry.Id == Recipe.Device; });
-		if (Device && Has(Recipe.Device) && !Has(Choice) && Rank(Recipe.Device) >= (Recipe.DeviceRank > 0 ? Recipe.DeviceRank : Config.MaxRank(*Device)) && Rank(Recipe.Relic) >= Recipe.RelicRank) return true;
+		const int32 Required = Config.RequiredDeviceRank(Recipe);
+		if (Required != INDEX_NONE && !Has(Choice) && Rank(Recipe.Device) >= Required && Rank(Recipe.Relic) >= Recipe.RelicRank) return true;
 	}
 	for (const FLeakPoolEntry& Info : Config.Equipment)
 		if (Choice == Info.Id && Info.Weight > 0 && Config.MaxRank(Info) > 0)
@@ -159,17 +159,6 @@ FString FLeakLoadout::Describe(ELeakUpgrade Choice) const
 	FStringFormatNamedArguments Args;
 	Args.Add(TEXT("name"), ItemDef.Name);
 	Args.Add(TEXT("level"), Rank(Choice) + 1);
-	Args.Add(TEXT("recipe"), FString());
-	for (const FLeakRecipe& Recipe : Config.Recipes)
-	{
-		if (Choice != Recipe.Device && Choice != Recipe.Relic) continue;
-		Args.Add(TEXT("device"), Config.Item(Recipe.Device).Name);
-		Args.Add(TEXT("relic"), Config.Item(Recipe.Relic).Name);
-		if (Choice == Recipe.Device && Recipe.RelicRank > 0)
-			Args.Add(TEXT("recipe"), FString::Format(*Config.DeviceHint, Args));
-		if (Choice == Recipe.Relic && Recipe.RelicRank > 0)
-			Args.Add(TEXT("recipe"), FString::Format(*Config.RelicHint, Args));
-	}
 
 	auto Number = [&](const TCHAR* Key, double Value)
 	{
@@ -269,7 +258,7 @@ TArray<FLeakHeldItem> FLeakLoadout::HeldEquipment() const
 		Item Display = Entry.Id;
 		for (const FLeakRecipe& Recipe : Config.Recipes)
 			if (Recipe.Device == Entry.Id && Has(Recipe.Upgrade)) Display = Recipe.Upgrade;
-		Weapons.Add({Display, RankedName(Config.Item(Display).Name, Rank(Entry.Id))});
+		Weapons.Add({Entry.Id, Display, RankedName(Config.Item(Display).Name, Rank(Entry.Id))});
 	}
 	return Weapons;
 }
@@ -282,7 +271,7 @@ TArray<FLeakHeldItem> FLeakLoadout::HeldRelics() const
 	{
 		if (!Has(Entry.Id)) continue;
 		const FString& Name = Config.Item(Entry.Id).Name;
-		Collectibles.Add({Entry.Id, Config.MaxRank(Entry) == 1 ? Name : RankedName(Name, Rank(Entry.Id))});
+		Collectibles.Add({Entry.Id, Entry.Id, Config.MaxRank(Entry) == 1 ? Name : RankedName(Name, Rank(Entry.Id))});
 	}
 	return Collectibles;
 }
