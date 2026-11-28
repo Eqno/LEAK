@@ -1,0 +1,63 @@
+#pragma once
+
+#include "Blueprint/UserWidget.h"
+#include "Components/Button.h"
+#include "LeakArenaWidget.generated.h"
+
+class ALeakArenaMode;
+class UBorder;
+class ULeakCombatComponent;
+class UOverlay;
+class UTextBlock;
+class UVerticalBox;
+
+UCLASS()
+class ULeakSpawnButton : public UButton
+{
+	GENERATED_BODY()
+
+public:
+	ULeakSpawnButton(const FObjectInitializer& ObjectInitializer);
+	void Configure(int32 Count);
+
+private:
+	UFUNCTION() void Summon();
+	int32 SpawnCount = 0;
+};
+
+UCLASS()
+class ULeakArenaWidget : public UUserWidget
+{
+	GENERATED_BODY()
+
+public:
+	void Refresh(const ALeakArenaMode& Mode, const ULeakCombatComponent& Combat);
+
+protected:
+	virtual void NativeOnInitialized() override;
+
+private:
+	UFUNCTION() void First();
+	UFUNCTION() void Second();
+	UFUNCTION() void Third();
+	void Select(int32 Index);
+
+#if !UE_BUILD_SHIPPING
+	void BuildDeveloperPanel(UOverlay* Root);
+	void RefreshDeveloperPanel(const ALeakArenaMode& Mode);
+	int32 LastLiving = INDEX_NONE;
+	int32 LastPending = INDEX_NONE;
+#endif
+	UPROPERTY() TObjectPtr<UBorder> DeveloperPanel;
+	UPROPERTY() TObjectPtr<UVerticalBox> SpawnControls;
+	UPROPERTY() TObjectPtr<UTextBlock> EnemyCount;
+
+	UPROPERTY() TObjectPtr<UTextBlock> Status;
+	UPROPERTY() TObjectPtr<UBorder> Panel;
+	UPROPERTY() TObjectPtr<UTextBlock> Heading;
+	UPROPERTY() TArray<TObjectPtr<UButton>> Buttons;
+	UPROPERTY() TArray<TObjectPtr<UTextBlock>> Captions;
+	FString LastStatus;
+	int32 LastState = INDEX_NONE;
+	int32 LastLevel = INDEX_NONE;
+};

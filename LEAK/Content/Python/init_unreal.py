@@ -1,0 +1,92 @@
+"""Prepare the arena's Spine pages and Paper 2D ground assets in the editor."""
+
+from hashlib import sha256
+from pathlib import Path
+
+import unreal
+
+
+def import_character(character, name, view=""):
+    folder = f"/Game/Characters/{character}" + (f"/{view}" if view else "")
+    packages = [f"{folder}/T_{name}", f"{folder}/{name}_Atlas", f"{folder}/{name}"]
+    assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
+    if all(assets.does_asset_exist(package) for package in packages):
+        return
+
+    project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+    source = project.parent / "AssetsSource/Characters" / character / "Spine" / view / f"{name}.skel"
+    task = unreal.AssetImportTask()
+    task.set_editor_property("filename", str(source))
+    task.set_editor_property("destination_path", folder)
+    task.set_editor_property("automated", True)
+    task.set_editor_property("replace_existing", True)
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+
+    # The Spine factory imports the atlas and its page in nested tasks.
+    for package in packages:
+        asset = assets.load_asset(package)
+        if not asset or not assets.save_loaded_asset(asset, only_if_is_dirty=False):
+            raise RuntimeError(f"Could not save Spine asset {package} from {source}")
+
+
+def configure_texture(texture, settings):
+    assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
+    changed = False
+    for name, value in settings.items():
+        if texture.get_editor_property(name) != value:
+            texture.set_editor_property(name, value)
+            changed = True
+    if changed and not assets.save_loaded_asset(texture):
+        raise RuntimeError(f"Could not save {texture.get_path_name()}")
+
+
+def prepare_arena_art():
+    assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
+    # These two small, tightly packed atlases were authored with Linear,Linear filtering.
+    for character, name in (("Talulah/Front", "char_4247_oxi"), ("OriginiumSlug", "enemy_1007_slime")):
+        path = f"/Game/Characters/{character}/T_{name}"
+        if assets.does_asset_exist(path):
+            configure_texture(assets.load_asset(path), {
+                "compression_settings": unreal.TextureCompressionSettings.TC_EDITOR_ICON,
+                "filter": unreal.TextureFilter.TF_BILINEAR,
+                "mip_gen_settings": unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS,
+            })
+
+    folder = "/Game/Maps/SamiSnowfield"
+    texture_path = f"{folder}/T_SamiGround"
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+    source = project.parent / "AssetsSource/Maps/SamiSnowfield/T_SamiGround.png"
+    sheet = assets.load_asset(texture_path) if assets.does_asset_exist(texture_path) else None
+    digest = sha256(source.read_bytes()).hexdigest() if source.is_file() else None
+    if digest and (not sheet or assets.get_metadata_tag(sheet, "SamiGroundSourceHash") != digest):
+        task = unreal.AssetImportTask()
+        task.set_editor_property("filename", str(source))
+        task.set_editor_property("destination_path", folder)
+        task.set_editor_property("automated", True)
+        task.set_editor_property("replace_existing", True)
+        tools.import_asset_tasks([task])
+        if not task.get_editor_property("imported_object_paths"):
+            raise RuntimeError(f"Could not update {texture_path} from {source}")
+        sheet = assets.load_asset(texture_path)
+        assets.set_metadata_tag(sheet, "SamiGroundSourceHash", digest)
+        if not assets.save_loaded_asset(sheet, only_if_is_dirty=False):
+            raise RuntimeError(f"Could not save updated {texture_path}")
+    if not sheet:
+        raise RuntimeError(f"Could not import {texture_path}")
+    configure_texture(sheet, {
+        "filter": unreal.TextureFilter.TF_NEAREST,
+        "mip_gen_settings": unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS,
+    })
+    tile_set_path = f"{folder}/TS_SamiGround"
+    if not assets.does_asset_exist(tile_set_path):
+        tiles = tools.create_asset("TS_SamiGround", folder, unreal.PaperTileSet, unreal.PaperTileSetFactory())
+        tiles.set_editor_property("tile_sheet", sheet)
+        tiles.set_editor_property("tile_size", unreal.IntPoint(128, 128))
+        if not assets.save_loaded_asset(tiles, only_if_is_dirty=False):
+            raise RuntimeError(f"Could not save {tile_set_path}")
+
+
+import_character("Talulah", "char_4247_oxi", "Front")
+import_character("OriginiumSlug", "enemy_1007_slime")
+prepare_arena_art()
