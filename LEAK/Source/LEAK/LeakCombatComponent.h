@@ -27,10 +27,10 @@ public:
 	float Barrier = 0.f;
 
 	int32 ExperienceNeeded() const { return 4 + (Level - 1) * 2; }
-	bool ApplyUpgrade(ELeakUpgrade Upgrade);
+	bool ApplyUpgrade(ELeakUpgrade Upgrade, double Now = 0., bool bFromChest = false);
 	void AdvanceBarrier(double Now);
 	float Damage(float Base, ELeakDamage Type) const;
-	void TakeContactHit(double Now);
+	void TakeContactHit(double Now, float BaseDamage = 10.f);
 	double LastContactHitTime() const { return LastContactHit; }
 
 	double NextSlash = 0.;

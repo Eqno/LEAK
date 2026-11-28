@@ -1,6 +1,8 @@
 #include "LeakArenaWidget.h"
 
 #include "LeakArenaMode.h"
+#include "LeakSnowfieldComponent.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -12,6 +14,8 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Rendering/DrawElementTypes.h"
 
 ULeakSpawnButton::ULeakSpawnButton(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -41,6 +45,7 @@ void ULeakArenaWidget::NativeOnInitialized()
 	Root->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
 	UBorder* Strip = WidgetTree->ConstructWidget<UBorder>();
+	HudStrip = Strip;
 	Strip->SetBrushColor(FLinearColor(0.015f, 0.035f, 0.05f, 0.92f));
 	Strip->SetPadding(FMargin(16, 10));
 	UOverlaySlot* HudSlot = Root->AddChildToOverlay(Strip);
@@ -113,6 +118,15 @@ void ULeakArenaWidget::BuildDeveloperPanel(UOverlay* Root)
 	SpawnControls = WidgetTree->ConstructWidget<UVerticalBox>();
 	Menu->AddChildToVerticalBox(SpawnControls);
 	SpawnControls->SetVisibility(ESlateVisibility::Collapsed);
+	UButton* MapButton = WidgetTree->ConstructWidget<UButton>();
+	MapButtonLabel = WidgetTree->ConstructWidget<UTextBlock>();
+	MapButtonLabel->SetFontSize(16);
+	MapButtonLabel->SetColorAndOpacity(FSlateColor(FLinearColor(0.02f, 0.04f, 0.055f)));
+	if (const auto* Mode = GetWorld()->GetAuthGameMode<ALeakArenaMode>())
+		MapButtonLabel->SetText(FText::FromString(FString::Printf(TEXT("切换到%s"), Mode->GetSnowfield()->NextMapName())));
+	MapButton->SetContent(MapButtonLabel);
+	MapButton->OnClicked.AddDynamic(this, &ULeakArenaWidget::SwitchMap);
+	SpawnControls->AddChildToVerticalBox(MapButton)->SetPadding(FMargin(0, 6, 0, 0));
 	EnemyCount = WidgetTree->ConstructWidget<UTextBlock>();
 	EnemyCount->SetFontSize(14);
 	SpawnControls->AddChildToVerticalBox(EnemyCount)->SetPadding(FMargin(0, 8));
@@ -145,54 +159,76 @@ void ULeakArenaWidget::RefreshDeveloperPanel(const ALeakArenaMode& Mode)
 }
 #endif
 
+void ULeakArenaWidget::SwitchMap()
+{
+#if !UE_BUILD_SHIPPING
+	auto* Mode = GetWorld()->GetAuthGameMode<ALeakArenaMode>();
+	if (!Mode || !Mode->IsDeveloperPanelOpen() || Mode->State() != ELeakRunState::Combat) return;
+	if (Mode->SwitchDeveloperMap())
+		MapButtonLabel->SetText(FText::FromString(FString::Printf(TEXT("切换到%s"), Mode->GetSnowfield()->NextMapName())));
+	else
+		MapButtonLabel->SetText(FText::FromString(TEXT("地图资源未就绪 · 重试")));
+	UWidgetBlueprintLibrary::SetFocusToGameViewport();
+#endif
+}
+
 void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComponent& Combat)
 {
 #if !UE_BUILD_SHIPPING
 	RefreshDeveloperPanel(Mode);
 #endif
-	const int32 Remaining = FMath::CeilToInt(Mode.Duration - Mode.Time());
+	const int32 Remaining = FMath::CeilToInt(Mode.Duration() - Mode.Time());
 	const int32 Charge = FMath::Clamp(FMath::FloorToInt(60. - (Combat.SkillReadyAt - Mode.Time())), 0, 60);
 	const FString Skill = Combat.IsCasting() ? TEXT("施放中") : Charge == 60 ? TEXT("就绪 · 空格施放") : FString::Printf(TEXT("%d/60"), Charge);
-	if (LastLevel != Combat.Level)
+	if (LastRewardRevision != Mode.RewardRevision)
 	{
 		LoadoutSummary = Combat.Loadout.Summary();
-		bLoadoutComplete = !Combat.Loadout.HasUpgrades();
 	}
-	const FString XP = bLoadoutComplete ? TEXT("战备已满") : FString::Printf(TEXT("%d/%d"), Combat.Experience, Combat.ExperienceNeeded());
+	const FString XP = Mode.SupplyExhausted() ? TEXT("升级已满") : FString::Printf(TEXT("%d/%d"), Combat.Experience, Combat.ExperienceNeeded());
 	const FString Barrier = Combat.Loadout.Has(ELeakUpgrade::LivingArmor)
 		? FString::Printf(TEXT("　屏障 %.0f/%.0f"), Combat.Barrier, FLeakLoadout::MaxBarrier) : FString();
 	PlayerHealthBar->SetPercent(FMath::Clamp(Combat.Health / Combat.MaxHealth, 0.f, 1.f));
-	const FString Line = FString::Printf(TEXT("生命 %.0f/%.0f%s　作战倒计时 %d:%02d　击杀 %d\n等级 %d　作战记录 %s　日冕重烈 %s\n%s"),
-		Combat.Health, Combat.MaxHealth, *Barrier, Remaining / 60, Remaining % 60, Mode.KillCount(), Combat.Level, *XP, *Skill, *LoadoutSummary);
+	const FString Line = FString::Printf(TEXT("%s　剩余 %d:%02d　击杀 %d\n生命 %.0f/%.0f%s　等级 %d　作战记录 %s　日冕重烈 %s\n%s"),
+		Mode.Wave().Name, Remaining / 60, Remaining % 60, Mode.KillCount(), Combat.Health, Combat.MaxHealth, *Barrier, Combat.Level, *XP, *Skill, *LoadoutSummary);
 	if (Line != LastStatus)
 	{
 		LastStatus = Line;
 		Status->SetText(FText::FromString(Line));
 	}
-	if (LastState == int32(Mode.State()) && LastLevel == Combat.Level) return;
+	if (LastState == int32(Mode.State()) && LastRewardRevision == Mode.RewardRevision) return;
 	LastState = int32(Mode.State());
-	LastLevel = Combat.Level;
+	LastRewardRevision = Mode.RewardRevision;
+	const bool bSelect = Mode.State() == ELeakRunState::SelectMode;
+	HudStrip->SetVisibility(bSelect ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	if (Mode.State() == ELeakRunState::Combat)
 	{
 		Panel->SetVisibility(ESlateVisibility::Collapsed);
 		return;
 	}
 	Panel->SetVisibility(ESlateVisibility::Visible);
-	const bool bSupply = Mode.State() == ELeakRunState::Supply;
-	if (bSupply)
+	const bool bSupply = Mode.State() == ELeakRunState::Supply || Mode.State() == ELeakRunState::Chest;
+	if (bSelect)
+		Heading->SetText(FText::FromString(TEXT("萨米雪林 · 选择作战")));
+	else if (Mode.State() == ELeakRunState::Chest)
+		Heading->SetText(FText::FromString(TEXT("战备补给箱 · 领取一项奖励")));
+	else if (bSupply)
 		Heading->SetText(FText::FromString(TEXT("战备选择 · 选择一项强化")));
 	else
 	{
-		const FString Summary = FString::Printf(TEXT("%s\n生存 %.1f 秒　击杀 %d\n%s"),
-			Mode.State() == ELeakRunState::Victory ? TEXT("作战完成") : TEXT("作战失败"), Mode.Time(), Mode.KillCount(), *LoadoutSummary);
+		const FString Evolution = Mode.FirstEvolution < 0. ? FString() : FString::Printf(TEXT("\n首次进阶 %d:%02d"),
+			int32(Mode.FirstEvolution) / 60, int32(Mode.FirstEvolution) % 60);
+		const FString Summary = FString::Printf(TEXT("%s\n生存 %.1f 秒　击杀 %d%s\n%s"),
+			Mode.State() == ELeakRunState::Victory ? TEXT("作战完成") : TEXT("作战失败"), Mode.Time(), Mode.KillCount(), *Evolution, *LoadoutSummary);
 		Heading->SetText(FText::FromString(Summary));
 	}
 	for (int32 Index = 0; Index < Buttons.Num(); ++Index)
 	{
-		const bool bVisible = bSupply ? Mode.Choices().IsValidIndex(Index) : Index == 0;
+		const bool bVisible = bSelect ? Index < 2 : bSupply ? Mode.Choices().IsValidIndex(Index) : Index == 0;
 		Buttons[Index]->SetVisibility(bVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		if (!bVisible) continue;
-		const FString Label = bSupply ? Combat.Loadout.Describe(Mode.Choices()[Index]) : FString(TEXT("重新开始"));
+		FString Label = TEXT("重新开始");
+		if (bSelect) Label = Index == 0 ? TEXT("8 分钟作战") : TEXT("90 秒切片");
+		else if (bSupply) Label = Combat.Loadout.Describe(Mode.Choices()[Index]);
 		Captions[Index]->SetText(FText::FromString(Label));
 	}
 }
@@ -201,7 +237,8 @@ void ULeakArenaWidget::Select(int32 Index)
 {
 	if (ALeakArenaMode* Mode = GetWorld()->GetAuthGameMode<ALeakArenaMode>())
 	{
-		if (Mode->State() == ELeakRunState::Supply) Mode->ChooseUpgrade(Index);
+		if (Mode->State() == ELeakRunState::SelectMode && Index < 2) Mode->StartRun(Index == 0);
+		else if (Mode->State() == ELeakRunState::Supply || Mode->State() == ELeakRunState::Chest) Mode->ChooseUpgrade(Index);
 		else if (Index == 0) Mode->RestartRun();
 	}
 }
@@ -209,3 +246,50 @@ void ULeakArenaWidget::Select(int32 Index)
 void ULeakArenaWidget::First() { Select(0); }
 void ULeakArenaWidget::Second() { Select(1); }
 void ULeakArenaWidget::Third() { Select(2); }
+
+int32 ULeakArenaWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Cull,
+	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const
+{
+	Layer = Super::NativePaint(Args, Geometry, Cull, Elements, Layer, Style, bEnabled);
+	const APlayerController* PC = GetOwningPlayer();
+	const ALeakArenaMode* Mode = PC ? PC->GetWorld()->GetAuthGameMode<ALeakArenaMode>() : nullptr;
+	if (!Mode || Mode->State() != ELeakRunState::Combat || !Mode->Rules().bEliteChests) return Layer;
+	const FVector2f Half = FVector2f(Geometry.GetLocalSize()) * 0.5f;
+	const FVector2f Bounds = Half - FVector2f(15.f, 15.f);
+	if (Bounds.X <= 0.f || Bounds.Y <= 0.f) return Layer;
+	++Layer;
+	auto Draw = [&](TArray<FVector2f> Points, FLinearColor Color)
+	{
+		FSlateDrawElement::MakeLines(Elements, Layer, Geometry.ToPaintGeometry(), MoveTemp(Points), ESlateDrawEffect::None, Color, true, 3.f);
+	};
+	const FVector2f Directions[] = {{0,-1}, {1,0}, {0,1}, {-1,0}};
+	auto Arrow = [&](FVector2f Tip, FVector2f Dir, FLinearColor Color)
+	{
+		const FVector2f Base = Tip - Dir * 12.f;
+		const FVector2f Side(-Dir.Y * 7.f, Dir.X * 7.f);
+		Draw({Base - Side, Tip, Base + Side}, Color);
+	};
+	for (int32 Edge : Mode->EntryEdges())
+	{
+		const FVector2f Dir = Directions[Edge];
+		Arrow(Half + Dir * Bounds - Dir * 8.f, -Dir, FLinearColor(1.f, 0.12f, 0.07f));
+	}
+	int32 Width, Height;
+	PC->GetViewportSize(Width, Height);
+	if (Width <= 0 || Height <= 0) return Layer;
+	const FLinearColor Gold(1.f, 0.73f, 0.08f);
+	for (const FVector& Chest : Mode->ChestLocations())
+	{
+		FVector2D Screen;
+		if (!PC->ProjectWorldLocationToScreen(Chest, Screen)) continue;
+		const FVector2f Delta(float(Screen.X / Width * 2. - 1.) * Half.X, float(Screen.Y / Height * 2. - 1.) * Half.Y);
+		const float Ratio = FMath::Max(FMath::Abs(Delta.X) / Bounds.X, FMath::Abs(Delta.Y) / Bounds.Y);
+		if (Ratio > 1.f) Arrow(Half + Delta / Ratio, Delta.GetSafeNormal(), Gold);
+		else
+		{
+			const FVector2f P = Half + Delta, X(10.f, 0.f), Y(0.f, 10.f);
+			Draw({P-X, P-Y, P+X, P+Y, P-X}, Gold);
+		}
+	}
+	return Layer;
+}

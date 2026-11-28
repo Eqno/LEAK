@@ -40,13 +40,13 @@ def configure_texture(texture, settings):
         raise RuntimeError(f"Could not save {texture.get_path_name()}")
 
 
-def prepare_map_texture(name):
+def prepare_map_texture(map_name, name):
     assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
-    folder = "/Game/Maps/SamiSnowfield"
+    folder = f"/Game/Maps/{map_name}"
     texture_path = f"{folder}/{name}"
     tools = unreal.AssetToolsHelpers.get_asset_tools()
     project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
-    source = project.parent / "AssetsSource/Maps/SamiSnowfield" / f"{name}.png"
+    source = project.parent / "AssetsSource/Maps" / map_name / f"{name}.png"
     sheet = assets.load_asset(texture_path) if assets.does_asset_exist(texture_path) else None
     digest = sha256(source.read_bytes()).hexdigest() if source.is_file() else None
     if digest and (not sheet or assets.get_metadata_tag(sheet, "SamiGroundSourceHash") != digest):
@@ -74,7 +74,8 @@ def prepare_map_texture(name):
 def prepare_arena_art():
     assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
     # These two small, tightly packed atlases were authored with Linear,Linear filtering.
-    for character, name in (("Talulah/Front", "char_4247_oxi"), ("OriginiumSlug", "enemy_1007_slime")):
+    for character, name in (("Talulah/Front", "char_4247_oxi"), ("OriginiumSlug", "enemy_1007_slime"),
+                            ("Hound", "enemy_1000_gopro"), ("HeavyDefender", "enemy_1006_shield")):
         path = f"/Game/Characters/{character}/T_{name}"
         if assets.does_asset_exist(path):
             configure_texture(assets.load_asset(path), {
@@ -83,13 +84,20 @@ def prepare_arena_art():
                 "mip_gen_settings": unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS,
             })
 
-    sheet = prepare_map_texture("T_SamiGround")
-    prepare_map_texture("T_SamiFir")
-    folder = "/Game/Maps/SamiSnowfield"
+    prepare_map("SamiSnowfield", "SamiGround", "T_SamiFir")
+    prepare_map("JieGarden", "JieGround", "T_JieScenery")
+    prepare_map("BlackForest", "BlackForestGround", "T_BlackForestScenery")
+
+
+def prepare_map(map_name, ground_name, scenery_name):
+    sheet = prepare_map_texture(map_name, f"T_{ground_name}")
+    prepare_map_texture(map_name, scenery_name)
+    assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
+    folder = f"/Game/Maps/{map_name}"
     tools = unreal.AssetToolsHelpers.get_asset_tools()
-    tile_set_path = f"{folder}/TS_SamiGround"
+    tile_set_path = f"{folder}/TS_{ground_name}"
     if not assets.does_asset_exist(tile_set_path):
-        tiles = tools.create_asset("TS_SamiGround", folder, unreal.PaperTileSet, unreal.PaperTileSetFactory())
+        tiles = tools.create_asset(f"TS_{ground_name}", folder, unreal.PaperTileSet, unreal.PaperTileSetFactory())
         tiles.set_editor_property("tile_sheet", sheet)
         tiles.set_editor_property("tile_size", unreal.IntPoint(128, 128))
         if not assets.save_loaded_asset(tiles, only_if_is_dirty=False):
@@ -98,4 +106,6 @@ def prepare_arena_art():
 
 import_character("Talulah", "char_4247_oxi", "Front")
 import_character("OriginiumSlug", "enemy_1007_slime")
+import_character("Hound", "enemy_1000_gopro")
+import_character("HeavyDefender", "enemy_1006_shield")
 prepare_arena_art()

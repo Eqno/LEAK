@@ -20,6 +20,19 @@ constexpr int32 ChunkSide = 8;
 constexpr double TileCm = 256.;
 constexpr double GroundZ = -4.;
 
+struct FMapTheme
+{
+	const TCHAR* Name;
+	const TCHAR* GroundPath;
+	const TCHAR* SceneryPath;
+};
+
+constexpr FMapTheme MapThemes[] = {
+	{TEXT("萨米雪林"), TEXT("/Game/Maps/SamiSnowfield/TS_SamiGround.TS_SamiGround"), TEXT("/Game/Maps/SamiSnowfield/T_SamiFir.T_SamiFir")},
+	{TEXT("界园"), TEXT("/Game/Maps/JieGarden/TS_JieGround.TS_JieGround"), TEXT("/Game/Maps/JieGarden/T_JieScenery.T_JieScenery")},
+	{TEXT("黑流树海"), TEXT("/Game/Maps/BlackForest/TS_BlackForestGround.TS_BlackForestGround"), TEXT("/Game/Maps/BlackForest/T_BlackForestScenery.T_BlackForestScenery")}
+};
+
 bool IsSnowTrail(int32 X, int32 Y)
 {
 	const double MainTrailY = 2.5 * FMath::Sin(X * 0.33) + X * 0.22;
@@ -72,8 +85,7 @@ FIntPoint GroundChunk(const FVector& World)
 
 ULeakSnowfieldComponent::ULeakSnowfieldComponent()
 {
-	static ConstructorHelpers::FObjectFinder<UPaperTileSet> GroundSet(
-		TEXT("/Game/Maps/SamiSnowfield/TS_SamiGround.TS_SamiGround"));
+	static ConstructorHelpers::FObjectFinder<UPaperTileSet> GroundSet(MapThemes[0].GroundPath);
 	Tiles = GroundSet.Object;
 }
 
@@ -87,9 +99,11 @@ void ULeakSnowfieldComponent::BeginPlay()
 	Super::BeginPlay();
 	ForestSeed = FMath::Rand();
 	if (!HasGround()) return;
-	auto* Texture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Maps/SamiSnowfield/T_SamiFir.T_SamiFir"));
+	auto* Texture = LoadObject<UTexture2D>(nullptr, MapThemes[MapIndex].SceneryPath);
 	auto* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Paper2D/MaskedUnlitSpriteMaterial.MaskedUnlitSpriteMaterial"));
 	if (!Texture || !Material) return;
+	// The atlas is a single row of square cells. Older imports contain one standalone tree.
+	TreeVariantCount = FMath::Max(1, Texture->GetSizeX() / FMath::Max(1, Texture->GetSizeY()));
 	Trees = NewObject<UProceduralMeshComponent>(GetOwner());
 	Trees->SetupAttachment(this);
 	Trees->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -115,16 +129,50 @@ void ULeakSnowfieldComponent::DrawTrees(const FIntRect& Chunks)
 		{
 			FVector Root;
 			if (!SampleTree(ForestSeed, FIntPoint(X, Y), Root)) continue;
-			const FVector Right = FVector::RightVector * 76.;
+			FRandomStream Appearance(HashCombineFast(ForestSeed, GetTypeHash(FIntPoint(X, Y))));
+			const int32 Variant = Appearance.RandRange(0, TreeVariantCount - 1);
+			const double U0 = double(Variant) / TreeVariantCount;
+			const double U1 = double(Variant + 1) / TreeVariantCount;
+			const double Height = TreeVariantCount > 1 ? Appearance.FRandRange(160.f, 188.f) : 130.;
+			const FVector Right = FVector::RightVector * (TreeVariantCount > 1 ? Height * 0.5 : 76.);
 			// Paint the tree upright in the arena's fixed pitched view, with the trunk at its collision centre.
-			const FVector Top = FVector(0.883, 0., 0.469) * 130.;
+			const FVector Top = FVector(0.883, 0., 0.469) * Height;
 			const int32 I = Points.Num();
 			Points.Append({Root - Right, Root + Right, Root + Right + Top, Root - Right + Top});
-			UVs.Append({FVector2D(0, 1), FVector2D(1, 1), FVector2D(1, 0), FVector2D(0, 0)});
+			UVs.Append({FVector2D(U0, 1), FVector2D(U1, 1), FVector2D(U1, 0), FVector2D(U0, 0)});
 			Indices.Append({I, I + 2, I + 1, I, I + 3, I + 2});
 		}
 	}
 	Trees->CreateMeshSection_LinearColor(0, Points, Indices, {}, UVs, {}, {}, false);
+}
+
+int32 ULeakSnowfieldComponent::NextMapIndex() const
+{
+	return (MapIndex + 1) % UE_ARRAY_COUNT(MapThemes);
+}
+
+const TCHAR* ULeakSnowfieldComponent::NextMapName() const
+{
+	return MapThemes[NextMapIndex()].Name;
+}
+
+bool ULeakSnowfieldComponent::SwitchMap()
+{
+	const int32 Next = NextMapIndex();
+	auto* NextTiles = LoadObject<UPaperTileSet>(nullptr, MapThemes[Next].GroundPath);
+	auto* Texture = LoadObject<UTexture2D>(nullptr, MapThemes[Next].SceneryPath);
+	auto* Material = Trees ? Cast<UMaterialInstanceDynamic>(Trees->GetMaterial(0)) : nullptr;
+	if (!NextTiles || NextTiles->GetTileCount() != 32 || NextTiles->GetTileSize() != FIntPoint(128, 128)
+		|| !Texture || !Material) return false;
+
+	Tiles = NextTiles;
+	MapIndex = Next;
+	Material->SetTextureParameterValue(TEXT("SpriteTexture"), Texture);
+	TreeVariantCount = FMath::Max(1, Texture->GetSizeX() / FMath::Max(1, Texture->GetSizeY()));
+	for (const auto& Pair : VisibleChunks)
+		FillChunk(*Pair.Value, Pair.Key);
+	if (!PreviousBounds.IsEmpty()) DrawTrees(PreviousBounds);
+	return true;
 }
 
 FVector ULeakSnowfieldComponent::MoveAroundTrees(FVector Start, FVector Delta, double BodyRadius, bool bSteer) const

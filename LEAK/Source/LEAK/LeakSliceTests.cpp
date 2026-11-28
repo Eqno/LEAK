@@ -13,6 +13,8 @@
 #include "GameMapsSettings.h"
 #include "InputKeyEventArgs.h"
 #include "Misc/AutomationTest.h"
+#include "MassEntitySubsystem.h"
+#include "MassExecutionContext.h"
 #include "PaperTileLayer.h"
 #include "PaperTileMap.h"
 #include "PaperTileMapComponent.h"
@@ -94,7 +96,7 @@ bool FLeakLoadoutTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Recipe alone cannot evolve a device"), Combat->Loadout.CanTake(Choice::PulseDetonation));
 	for (int32 Rank = 1; Rank < 4; ++Rank) Combat->ApplyUpgrade(Choice::Heater);
 	FRandomStream Random(42);
-	TestTrue(TEXT("Ready evolution is reserved"), Combat->Loadout.Draw(false, Random).Contains(Choice::PulseDetonation));
+	TestTrue(TEXT("Ready evolution is reserved"), Combat->Loadout.Draw(true, Random).Contains(Choice::PulseDetonation));
 	Combat->ApplyUpgrade(Choice::PulseDetonation);
 	TestEqual(TEXT("Evolution keeps the recipe's damage modifier"), Combat->Damage(12.f, ELeakDamage::Arts), 18.f);
 	TestEqual(TEXT("Evolution keeps the device in its slot"), Combat->Loadout.Rank(Choice::Heater), 4);
@@ -110,9 +112,19 @@ bool FLeakLoadoutTest::RunTest(const FString& Parameters)
 	FLeakLoadout Physical;
 	for (int32 Rank = 0; Rank < 4; ++Rank) Physical.Take(Choice::Ballista);
 	Physical.Take(Choice::Blade);
-	TestTrue(TEXT("Recipe obtained after level four also reserves evolution"), Physical.Draw(false, Random).Contains(Choice::PiercingVolley));
+	TestTrue(TEXT("Recipe obtained after level four also reserves evolution"), Physical.Draw(true, Random).Contains(Choice::PiercingVolley));
 	Physical.Take(Choice::PiercingVolley);
 	TestEqual(TEXT("Volley replaces ordinary bolt damage"), Physical.Ballista().Damage, 52.f);
+	FLeakLoadout Collector;
+	Collector.Initialize(1, false, 35);
+	TestEqual(TEXT("Default record pickup radius"), Collector.ExperiencePickupRadius(), 150.);
+	for (int32 Rank = 1; Rank <= 3; ++Rank)
+	{
+		TestTrue(TEXT("Totem upgrades fit in one relic slot"), Collector.Take(Choice::CloudTotem));
+		TestEqual(TEXT("Each rank extends pickup range"), Collector.ExperiencePickupRadius(), 150. + Rank * 60.);
+		TestFalse(TEXT("Totem occupies the relic slot"), Collector.CanTake(Choice::Blade));
+	}
+	TestFalse(TEXT("Maxed totem leaves the card pool"), Collector.CanTake(Choice::CloudTotem));
 	return true;
 }
 
@@ -151,7 +163,7 @@ bool FLeakRunTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Only one level is spent"), Pawn->Combat->Level, 2);
 
 	// Keep the player alive while exercising normal spawning and combat up to extraction.
-	for (int32 Frame = 0; Frame < 1000 && Mode->Time() < Mode->Duration; ++Frame)
+	for (int32 Frame = 0; Frame < 1000 && Mode->Time() < Mode->Duration(); ++Frame)
 	{
 		if (Mode->State() == ELeakRunState::Supply) Mode->ChooseUpgrade(0);
 		Pawn->Combat->Health = 100.f;
@@ -159,7 +171,96 @@ bool FLeakRunTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Timer ends in victory"), Mode->State() == ELeakRunState::Victory);
 	Mode->Tick(1.f);
-	TestEqual(TEXT("Result freezes the clock"), Mode->Time(), Mode->Duration);
+	TestEqual(TEXT("Result freezes the clock"), Mode->Time(), Mode->Duration());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLeakFullRunTest, "LEAK.Full.WavesAndChest",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FLeakFullRunTest::RunTest(const FString& Parameters)
+{
+	FTestWorldWrapper Wrapper;
+	if (!Wrapper.CreateTestWorld(EWorldType::Game)) return false;
+	UWorld* World = Wrapper.GetTestWorld();
+	World->GetWorldSettings()->DefaultGameMode = ALeakArenaMode::StaticClass();
+	if (!Wrapper.BeginPlayInTestWorld()) return false;
+	auto* Mode = World->GetAuthGameMode<ALeakArenaMode>();
+	auto* Controller = World->SpawnActor<APlayerController>();
+	auto* Pawn = World->SpawnActor<ALeakArenaPawn>();
+	if (!Mode || !Controller || !Pawn) return false;
+	Controller->Possess(Pawn);
+	Mode->OptionsString = TEXT("?Run=Full?Seed=4247");
+	Mode->Tick(0.f);
+	auto& Combat = *Pawn->Combat;
+	TestEqual(TEXT("Eight minute clock"), Mode->Duration(), 480.);
+	TestFalse(TEXT("Starts without the altar"), Combat.Loadout.Has(ELeakUpgrade::Heater));
+	Mode->Elapsed = 20.;
+	Mode->Tick(0.05f);
+	TestEqual(TEXT("No pulse before acquisition"), Combat.HeatWaveId, 0);
+	Combat.Experience = Combat.ExperienceNeeded();
+	Mode->Tick(0.05f);
+	if (!TestTrue(TEXT("First offer includes a new altar"), Mode->Choices().Contains(ELeakUpgrade::Heater))) return false;
+	Mode->ChooseUpgrade(Mode->Choices().Find(ELeakUpgrade::Heater));
+	TestTrue(TEXT("Altar starts its clock on acquisition"), Combat.WarningEnd > Mode->Time() + 8.);
+	for (int32 Rank = 1; Rank < 4; ++Rank) Combat.ApplyUpgrade(ELeakUpgrade::Heater, Mode->Time(), true);
+	Combat.ApplyUpgrade(ELeakUpgrade::RiotGear, Mode->Time(), true);
+	FRandomStream Random(4247);
+	TestFalse(TEXT("Ready recipe initially waits for the chest"), Combat.Loadout.Draw(false, Random).Contains(ELeakUpgrade::PulseDetonation));
+
+	Mode->Elapsed = 60.;
+	Mode->Tick(0.05f);
+	TestEqual(TEXT("Second wave at one minute"), Mode->WaveIndex, 1);
+	Mode->Elapsed = 180.;
+	Mode->Tick(0.05f);
+	TestEqual(TEXT("Alternating flanks at three minutes"), Mode->WaveIndex, 2);
+	auto& Manager = World->GetSubsystem<UMassEntitySubsystem>()->GetMutableEntityManager();
+	FMassExecutionContext Context(Manager, 0.016f);
+	int32 Defenders = 0;
+	Mode->SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
+	{
+		for (FLeakSlugFragment& Enemy : Chunk.GetMutableFragmentView<FLeakSlugFragment>())
+		{
+			if (Enemy.Kind != ELeakEnemy::Defender) continue;
+			++Defenders;
+			Enemy.Position = Pawn->GetActorLocation();
+			Mode->DamageSlug(Enemy, 100.f, Enemy.Position, ELeakDamage::Physical);
+			TestEqual(TEXT("Defender absorbs 60 percent physical damage"), Enemy.Health, 140.f);
+			Mode->DamageSlug(Enemy, 140.f, Enemy.Position, ELeakDamage::Arts);
+		}
+	});
+	TestEqual(TEXT("One scheduled elite"), Defenders, 1);
+	const int32 BeforeElite = Combat.Experience;
+	Mode->Tick(0.05f);
+	if (!TestTrue(TEXT("Collecting the elite drop opens a chest"), Mode->State() == ELeakRunState::Chest)) return false;
+	const int32 Level = Combat.Level, Records = Combat.Experience;
+	TestEqual(TEXT("Elite record awards eight XP"), Records - BeforeElite, 8);
+	const double Opened = Mode->Time();
+	Mode->Tick(1.f);
+	TestEqual(TEXT("Chest freezes combat"), Mode->Time(), Opened);
+	if (!TestTrue(TEXT("Evolution takes reward priority"), Mode->Choices().Contains(ELeakUpgrade::PulseDetonation))) return false;
+	Mode->ChooseUpgrade(Mode->Choices().Find(ELeakUpgrade::PulseDetonation));
+	TestEqual(TEXT("Free reward preserves XP"), Combat.Experience, Records);
+	TestEqual(TEXT("Free reward preserves level"), Combat.Level, Level);
+	TestEqual(TEXT("First evolution recorded"), Mode->FirstEvolution, Opened);
+	TestTrue(TEXT("Simultaneous earned level queued after chest"), Mode->State() == ELeakRunState::Supply);
+	Mode->NextChoiceInput = 0.;
+	Mode->ChooseUpgrade(0);
+	Mode->Elapsed = 300.;
+	Mode->Tick(0.05f);
+	TestEqual(TEXT("Four active entry points at five minutes"), Mode->EntryEdges().Num(), 4);
+	Mode->Elapsed = 420.;
+	Mode->Tick(0.05f);
+	bool bFoundHound = false;
+	Mode->SlugQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Chunk)
+	{
+		for (const FLeakSlugFragment& Enemy : Chunk.GetFragmentView<FLeakSlugFragment>())
+			bFoundHound |= Enemy.Kind == ELeakEnemy::Hound;
+	});
+	TestTrue(TEXT("Hounds enter at seven minutes"), bFoundHound);
+	Mode->Elapsed = 479.99;
+	Mode->Tick(0.1f);
+	TestTrue(TEXT("Eight minutes ends the run"), Mode->State() == ELeakRunState::Victory);
 	return true;
 }
 
@@ -230,7 +331,7 @@ bool FLeakSnowfieldRoundTripTest::RunTest(const FString& Parameters)
 	const FIntPoint Post(-256, -512);
 	if (!TestEqual(TEXT("Carved post at the starting fork"), StartGround.FindRef(Post), 27)) return false;
 	const FVector Drop(Post.X, Post.Y, 35.);
-	Mode->ExperienceDrops.Add(Drop);
+	Mode->ExperienceDrops.Add({Drop, 1});
 	const FVector Start = Pawn->GetActorLocation();
 	const FVector Diagonal = FVector(1., -1., 0.).GetSafeNormal();
 	Pawn->SetActorLocation(Start + Diagonal * 12000.);
@@ -239,16 +340,22 @@ bool FLeakSnowfieldRoundTripTest::RunTest(const FString& Parameters)
 	const auto FarGround = ReadGround();
 	TestFalse(TEXT("Starting fork has left the visible terrain"), FarGround.Contains(Post));
 	TestEqual(TEXT("Distant ground covers the same number of tiles"), FarGround.Num(), StartGround.Num());
-	TestTrue(TEXT("Drop retains its world position"), Mode->ExperienceDrops.Contains(Drop));
+	TestTrue(TEXT("Drop retains its world position"), Mode->Records().ContainsByPredicate(
+		[&](const FLeakExperienceDrop& Record) { return Record.Position == Drop && Record.PickupTime < 0.; }));
 	Pawn->SetActorLocation(Start);
 	Mode->Tick(0.05f);
 	TestTrue(TEXT("Round trip returns to start"), Pawn->GetActorLocation().Equals(Start, 0.01));
 	TestTrue(TEXT("Every returning tile matches its original artwork"), StartGround.OrderIndependentCompareEqual(ReadGround()));
 	FVector ReturningTrunk;
 	TestTrue(TEXT("Returning forest restores its tree positions"), ReadFirstTrunk(ReturningTrunk) && ReturningTrunk.Equals(Trunk));
-	Pawn->SetActorLocation(FVector(Drop.X, Drop.Y, Start.Z));
+	Pawn->SetActorLocation(FVector(Drop.X + 210., Drop.Y, Start.Z));
+	Mode->Tick(0.05f);
+	TestEqual(TEXT("Record stays beyond the base radius"), Pawn->Combat->Experience, 0);
+	Pawn->Combat->Loadout.Take(ELeakUpgrade::CloudTotem);
 	Mode->Tick(0.1f);
-	TestEqual(TEXT("Returning to the post awards experience once"), Pawn->Combat->Experience, 1);
+	TestEqual(TEXT("Totem reaches an existing record at its boundary"), Pawn->Combat->Experience, 1);
+	Mode->Tick(0.3f);
+	TestEqual(TEXT("Pickup animation awards experience only once"), Pawn->Combat->Experience, 1);
 	TestTrue(TEXT("Collected drop is removed"), Mode->ExperienceDrops.IsEmpty());
 	return true;
 }
@@ -269,6 +376,7 @@ bool FLeakMovementTest::RunTest(const FString& Parameters)
 		auto* Animation = Pawn->FindComponentByClass<USpineSkeletonAnimationComponent>();
 		if (!TestNotNull(TEXT("Talulah animation"), Animation)) return true;
 		Mode->Tick(0.1f);
+		Mode->StartRun(false);
 		const FKey Keys[] = { EKeys::W, EKeys::A, EKeys::S, EKeys::D };
 		const FVector2D ScreenDirections[] = { {0, -1}, {-1, 0}, {0, 1}, {1, 0} };
 		for (const double Yaw : {0., 125.})
@@ -318,6 +426,8 @@ bool FLeakRestartTest::RunTest(const FString& Parameters)
 		ALeakArenaMode* Mode = World->GetAuthGameMode<ALeakArenaMode>();
 		ALeakArenaPawn* Pawn = Cast<ALeakArenaPawn>(World->GetFirstPlayerController()->GetPawn());
 		if (!TestNotNull(TEXT("Default map uses arena rules"), Mode) || !TestNotNull(TEXT("Default pawn"), Pawn)) return true;
+		Mode->Tick(0.f);
+		Mode->StartRun(false);
 		Pawn->Combat->Health = 0.f;
 		Mode->Tick(0.1f);
 		TestTrue(TEXT("Zero health ends run"), Mode->State() == ELeakRunState::Defeat);

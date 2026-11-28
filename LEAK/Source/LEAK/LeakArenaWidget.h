@@ -36,11 +36,14 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Cull,
+		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override;
 
 private:
 	UFUNCTION() void First();
 	UFUNCTION() void Second();
 	UFUNCTION() void Third();
+	UFUNCTION() void SwitchMap();
 	void Select(int32 Index);
 
 #if !UE_BUILD_SHIPPING
@@ -52,8 +55,10 @@ private:
 	UPROPERTY() TObjectPtr<UBorder> DeveloperPanel;
 	UPROPERTY() TObjectPtr<UVerticalBox> SpawnControls;
 	UPROPERTY() TObjectPtr<UTextBlock> EnemyCount;
+	UPROPERTY() TObjectPtr<UTextBlock> MapButtonLabel;
 
 	UPROPERTY() TObjectPtr<UProgressBar> PlayerHealthBar;
+	UPROPERTY() TObjectPtr<UBorder> HudStrip;
 	UPROPERTY() TObjectPtr<UTextBlock> Status;
 	UPROPERTY() TObjectPtr<UBorder> Panel;
 	UPROPERTY() TObjectPtr<UTextBlock> Heading;
@@ -61,7 +66,6 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> Captions;
 	FString LastStatus;
 	FString LoadoutSummary;
-	bool bLoadoutComplete = false;
 	int32 LastState = INDEX_NONE;
-	int32 LastLevel = INDEX_NONE;
+	int32 LastRewardRevision = INDEX_NONE;
 };
