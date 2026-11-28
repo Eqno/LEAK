@@ -2,6 +2,9 @@
 
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/Texture2D.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "ProceduralMeshComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "PaperTileLayer.h"
@@ -34,8 +37,29 @@ int32 GroundTile(int32 X, int32 Y)
 	if (Corners == 15) return Variation.RandRange(28, 31);
 	if (X == -2 && Y == 1) return 27;
 	if (X == 3 && Y == -2) return 26;
-	const float Grove = FMath::PerlinNoise2D(FVector2D(X * 0.30 + 0.65, Y * 0.30 - 0.35));
-	return Grove > 0.12f ? Variation.RandRange(22, 25) : Variation.RandRange(16, 21);
+	return Variation.RandRange(16, 21);
+}
+
+constexpr int32 TreeCellTiles = 2;
+constexpr double TreeSpacing = TileCm * TreeCellTiles;
+constexpr double TrunkRadius = 28.;
+
+FIntPoint TreeCell(const FVector& P)
+{
+	return FIntPoint(FMath::FloorToInt((P.Y + TileCm * 0.5) / TreeSpacing),
+		FMath::FloorToInt((-P.X + TileCm * 0.5) / TreeSpacing));
+}
+
+bool SampleTree(int32 Seed, FIntPoint Cell, FVector& Root)
+{
+	FRandomStream Random(HashCombineFast(GetTypeHash(Cell), Seed));
+	if (Random.FRand() > 0.78f) return false;
+	// The inset keeps even the expanded trunk fully inside its own cell.
+	const double U = Cell.X * TreeSpacing + Random.FRandRange(90.f, TreeSpacing - 90.f);
+	const double V = Cell.Y * TreeSpacing + Random.FRandRange(90.f, TreeSpacing - 90.f);
+	Root = FVector(TileCm * 0.5 - V, U - TileCm * 0.5, 0.);
+	const int32 Ground = GroundTile(FMath::FloorToInt(U / TileCm), FMath::FloorToInt(V / TileCm));
+	return Root.SizeSquared2D() > FMath::Square(350.) && Ground >= 16 && Ground <= 21;
 }
 
 FIntPoint GroundChunk(const FVector& World)
@@ -56,6 +80,89 @@ ULeakSnowfieldComponent::ULeakSnowfieldComponent()
 bool ULeakSnowfieldComponent::HasGround() const
 {
 	return Tiles && Tiles->GetTileCount() == 32;
+}
+
+void ULeakSnowfieldComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	ForestSeed = FMath::Rand();
+	if (!HasGround()) return;
+	auto* Texture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Maps/SamiSnowfield/T_SamiFir.T_SamiFir"));
+	auto* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Paper2D/MaskedUnlitSpriteMaterial.MaskedUnlitSpriteMaterial"));
+	if (!Texture || !Material) return;
+	Trees = NewObject<UProceduralMeshComponent>(GetOwner());
+	Trees->SetupAttachment(this);
+	Trees->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Trees->SetCanEverAffectNavigation(false);
+	Trees->SetCastShadow(false);
+	auto* Ink = UMaterialInstanceDynamic::Create(Material, Trees);
+	Ink->SetTextureParameterValue(TEXT("SpriteTexture"), Texture);
+	Trees->SetMaterial(0, Ink);
+	GetOwner()->AddInstanceComponent(Trees);
+	Trees->RegisterComponent();
+}
+
+void ULeakSnowfieldComponent::DrawTrees(const FIntRect& Chunks)
+{
+	if (!Trees) return;
+	TArray<FVector> Points;
+	TArray<int32> Indices;
+	TArray<FVector2D> UVs;
+	const int32 CellsPerChunk = ChunkSide / TreeCellTiles;
+	for (int32 Y = Chunks.Min.Y * CellsPerChunk; Y < Chunks.Max.Y * CellsPerChunk; ++Y)
+	{
+		for (int32 X = Chunks.Min.X * CellsPerChunk; X < Chunks.Max.X * CellsPerChunk; ++X)
+		{
+			FVector Root;
+			if (!SampleTree(ForestSeed, FIntPoint(X, Y), Root)) continue;
+			const FVector Right = FVector::RightVector * 76.;
+			// Paint the tree upright in the arena's fixed pitched view, with the trunk at its collision centre.
+			const FVector Top = FVector(0.883, 0., 0.469) * 130.;
+			const int32 I = Points.Num();
+			Points.Append({Root - Right, Root + Right, Root + Right + Top, Root - Right + Top});
+			UVs.Append({FVector2D(0, 1), FVector2D(1, 1), FVector2D(1, 0), FVector2D(0, 0)});
+			Indices.Append({I, I + 2, I + 1, I, I + 3, I + 2});
+		}
+	}
+	Trees->CreateMeshSection_LinearColor(0, Points, Indices, {}, UVs, {}, {}, false);
+}
+
+FVector ULeakSnowfieldComponent::MoveAroundTrees(FVector Start, FVector Delta, double BodyRadius, bool bSteer) const
+{
+	if (!Trees) return Start + Delta;
+	const double Radius = TrunkRadius + BodyRadius;
+	const int32 Steps = FMath::Max(1, FMath::CeilToInt(Delta.Size2D() / 16.));
+	const FVector Step = Delta / Steps;
+	for (int32 I = 0; I < Steps; ++I)
+	{
+		const FVector End = Start + Step;
+		FVector Root;
+		if (SampleTree(ForestSeed, TreeCell(End), Root))
+		{
+			Root.Z = Start.Z;
+			const FVector Closest = Step.IsNearlyZero() ? Start : FMath::ClosestPointOnSegment(Root, Start, End);
+			if (FVector::DistSquared2D(Closest, Root) < Radius * Radius)
+			{
+				// Advance to first contact before sliding the remaining part of this step.
+				const FVector Direction = Step.GetSafeNormal2D();
+				const FVector Offset = Start - Root;
+				const double Along = -FVector::DotProduct(Offset, Direction);
+				const double DepthSquared = Radius * Radius - (Offset.SizeSquared2D() - Along * Along);
+				const double Contact = FMath::Clamp(Along - FMath::Sqrt(FMath::Max(0., DepthSquared)), 0., Step.Size2D());
+				FVector Normal = (Offset + Direction * Contact).GetSafeNormal2D();
+				if (Normal.IsNearlyZero()) Normal = FVector::ForwardVector;
+				const FVector Tangent(-Normal.Y, Normal.X, 0.);
+				const FVector Remaining = Step - Direction * Contact;
+				double Slide = FVector::DotProduct(Remaining, Tangent);
+				if (bSteer) Slide = Slide < 0. ? -Remaining.Size2D() : Remaining.Size2D();
+				const FVector Outward = Normal * FMath::Max(0., FVector::DotProduct(Remaining, Normal));
+				Start = Root + Normal * Radius + Tangent * Slide + Outward;
+				continue;
+			}
+		}
+		Start = End;
+	}
+	return Start;
 }
 
 void ULeakSnowfieldComponent::UpdateView(const APlayerController& Controller, const FVector& PlayerPosition)
@@ -91,6 +198,7 @@ void ULeakSnowfieldComponent::UpdateView(const APlayerController& Controller, co
 	const FIntRect ChunkBounds(Min - One, Max + One + One);
 	if (ChunkBounds == PreviousBounds) return;
 	PreviousBounds = ChunkBounds;
+	DrawTrees(ChunkBounds);
 
 	for (auto It = VisibleChunks.CreateIterator(); It; ++It)
 	{

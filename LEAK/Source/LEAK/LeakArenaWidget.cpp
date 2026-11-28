@@ -6,6 +6,8 @@
 #include "Components/Button.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/ProgressBar.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -45,9 +47,20 @@ void ULeakArenaWidget::NativeOnInitialized()
 	HudSlot->SetHorizontalAlignment(HAlign_Left);
 	HudSlot->SetVerticalAlignment(VAlign_Top);
 	HudSlot->SetPadding(FMargin(18));
+	UVerticalBox* Hud = WidgetTree->ConstructWidget<UVerticalBox>();
+	Strip->SetContent(Hud);
+	USizeBox* HealthBarSize = WidgetTree->ConstructWidget<USizeBox>();
+	HealthBarSize->SetWidthOverride(240.f);
+	HealthBarSize->SetHeightOverride(14.f);
+	UVerticalBoxSlot* HealthSlot = Hud->AddChildToVerticalBox(HealthBarSize);
+	HealthSlot->SetHorizontalAlignment(HAlign_Left);
+	HealthSlot->SetPadding(FMargin(0, 0, 0, 4));
+	PlayerHealthBar = WidgetTree->ConstructWidget<UProgressBar>();
+	PlayerHealthBar->SetFillColorAndOpacity(FLinearColor(0.85f, 0.08f, 0.07f));
+	HealthBarSize->SetContent(PlayerHealthBar);
 	Status = WidgetTree->ConstructWidget<UTextBlock>();
 	Status->SetFontSize(17);
-	Strip->SetContent(Status);
+	Hud->AddChildToVerticalBox(Status);
 
 	Panel = WidgetTree->ConstructWidget<UBorder>();
 	Panel->SetBrushColor(FLinearColor(0.02f, 0.04f, 0.055f, 0.97f));
@@ -140,9 +153,17 @@ void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComp
 	const int32 Remaining = FMath::CeilToInt(Mode.Duration - Mode.Time());
 	const int32 Charge = FMath::Clamp(FMath::FloorToInt(60. - (Combat.SkillReadyAt - Mode.Time())), 0, 60);
 	const FString Skill = Combat.IsCasting() ? TEXT("施放中") : Charge == 60 ? TEXT("就绪 · 空格施放") : FString::Printf(TEXT("%d/60"), Charge);
-	const FString XP = Combat.AvailableUpgrades().IsEmpty() ? TEXT("已满级") : FString::Printf(TEXT("%d/%d"), Combat.Experience, Combat.ExperienceNeeded());
-	const FString Line = FString::Printf(TEXT("撤离 %d:%02d     生命 %.0f     击杀 %d\n等级 %d     经验 %s     日冕重烈 %s"),
-		Remaining / 60, Remaining % 60, Combat.Health, Mode.KillCount(), Combat.Level, *XP, *Skill);
+	if (LastLevel != Combat.Level)
+	{
+		LoadoutSummary = Combat.Loadout.Summary();
+		bLoadoutComplete = !Combat.Loadout.HasUpgrades();
+	}
+	const FString XP = bLoadoutComplete ? TEXT("战备已满") : FString::Printf(TEXT("%d/%d"), Combat.Experience, Combat.ExperienceNeeded());
+	const FString Barrier = Combat.Loadout.Has(ELeakUpgrade::LivingArmor)
+		? FString::Printf(TEXT("　屏障 %.0f/%.0f"), Combat.Barrier, FLeakLoadout::MaxBarrier) : FString();
+	PlayerHealthBar->SetPercent(FMath::Clamp(Combat.Health / Combat.MaxHealth, 0.f, 1.f));
+	const FString Line = FString::Printf(TEXT("生命 %.0f/%.0f%s　作战倒计时 %d:%02d　击杀 %d\n等级 %d　作战记录 %s　日冕重烈 %s\n%s"),
+		Combat.Health, Combat.MaxHealth, *Barrier, Remaining / 60, Remaining % 60, Mode.KillCount(), Combat.Level, *XP, *Skill, *LoadoutSummary);
 	if (Line != LastStatus)
 	{
 		LastStatus = Line;
@@ -159,12 +180,11 @@ void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComp
 	Panel->SetVisibility(ESlateVisibility::Visible);
 	const bool bSupply = Mode.State() == ELeakRunState::Supply;
 	if (bSupply)
-		Heading->SetText(FText::FromString(TEXT("补给抵达 · 选择一项强化")));
+		Heading->SetText(FText::FromString(TEXT("战备选择 · 选择一项强化")));
 	else
 	{
-		const FString Summary = FString::Printf(TEXT("%s\n生存 %.1f 秒　击杀 %d\n制式军刀　放热器 Lv.%d%s%s"),
-			Mode.State() == ELeakRunState::Victory ? TEXT("撤离成功") : TEXT("行动失败"), Mode.Time(), Mode.KillCount(),
-			Combat.HeaterLevel, Combat.bHasBlade ? TEXT("　锈蚀刀片") : TEXT(""), Combat.bHasRiotGear ? TEXT("　制式防暴用具") : TEXT(""));
+		const FString Summary = FString::Printf(TEXT("%s\n生存 %.1f 秒　击杀 %d\n%s"),
+			Mode.State() == ELeakRunState::Victory ? TEXT("作战完成") : TEXT("作战失败"), Mode.Time(), Mode.KillCount(), *LoadoutSummary);
 		Heading->SetText(FText::FromString(Summary));
 	}
 	for (int32 Index = 0; Index < Buttons.Num(); ++Index)
@@ -172,20 +192,7 @@ void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComp
 		const bool bVisible = bSupply ? Mode.Choices().IsValidIndex(Index) : Index == 0;
 		Buttons[Index]->SetVisibility(bVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		if (!bVisible) continue;
-		FString Label = TEXT("重新开始");
-		if (bSupply)
-		{
-			switch (Mode.Choices()[Index])
-			{
-			case ELeakUpgrade::Heater:
-				if (Combat.HeaterLevel == 1) Label = TEXT("放热器 Lv.2　半径 3.2 米，移动留下余烬");
-				else if (Combat.HeaterLevel == 2) Label = TEXT("放热器 Lv.3　冷却缩短至 7 秒");
-				else Label = TEXT("放热器 Lv.4　半径扩大至 3.8 米");
-				break;
-			case ELeakUpgrade::Blade: Label = TEXT("锈蚀刀片　物理伤害 +50%"); break;
-			case ELeakUpgrade::RiotGear: Label = TEXT("制式防暴用具　法术伤害 +50%"); break;
-			}
-		}
+		const FString Label = bSupply ? Combat.Loadout.Describe(Mode.Choices()[Index]) : FString(TEXT("重新开始"));
 		Captions[Index]->SetText(FText::FromString(Label));
 	}
 }

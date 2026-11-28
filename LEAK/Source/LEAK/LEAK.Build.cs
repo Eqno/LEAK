@@ -10,7 +10,7 @@ public class LEAK : ModuleRules
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "MassCore", "MassEntity", "UMG" });
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "SlateCore", "EngineSettings", "Paper2D", "SpinePlugin" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "SlateCore", "EngineSettings", "Paper2D", "ProceduralMeshComponent", "SpinePlugin" });
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });

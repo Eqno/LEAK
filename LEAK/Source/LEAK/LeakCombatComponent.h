@@ -2,9 +2,9 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "LeakLoadout.h"
 #include "LeakCombatComponent.generated.h"
 
-enum class ELeakUpgrade : uint8 { Heater, Blade, RiotGear };
 enum class ELeakDamage : uint8 { Physical, Arts };
 
 struct FLeakEmber
@@ -19,21 +19,22 @@ class ULeakCombatComponent : public UActorComponent
 	GENERATED_BODY()
 
 public:
-	float Health = 100.f;
+	static constexpr float MaxHealth = 100.f;
+	float Health = MaxHealth;
 	int32 Experience = 0;
 	int32 Level = 1;
-	int32 HeaterLevel = 1;
-	bool bHasBlade = false;
-	bool bHasRiotGear = false;
+	FLeakLoadout Loadout;
+	float Barrier = 0.f;
 
 	int32 ExperienceNeeded() const { return 4 + (Level - 1) * 2; }
-	TArray<ELeakUpgrade> AvailableUpgrades() const;
-	void ApplyUpgrade(ELeakUpgrade Upgrade);
+	bool ApplyUpgrade(ELeakUpgrade Upgrade);
+	void AdvanceBarrier(double Now);
 	float Damage(float Base, ELeakDamage Type) const;
 	void TakeContactHit(double Now);
 	double LastContactHitTime() const { return LastContactHit; }
 
 	double NextSlash = 0.;
+	double NextBolt = 0.;
 	double SkillReadyAt = 60.;
 	bool IsCasting() const { return WaveIndex >= 0; }
 	bool StartCast(double Now, const FVector& Facing);
@@ -52,6 +53,7 @@ public:
 
 private:
 	double LastContactHit = -1.;
+	double NextBarrierRegen = 0.;
 	double CastStart = 0.;
 	int32 WaveIndex = -1;
 	double MovingTime = 0.;

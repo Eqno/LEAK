@@ -1,6 +1,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "LeakArenaMode.h"
+#include "LeakSnowfieldComponent.h"
+#include "ProceduralMeshComponent.h"
 #include "LeakArenaWidget.h"
 #include "SpineSkeletonAnimationComponent.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
@@ -63,6 +65,57 @@ bool FLeakCombatTimingTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLeakLoadoutTest, "LEAK.Slice.Loadout",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FLeakLoadoutTest::RunTest(const FString& Parameters)
+{
+	using Choice = ELeakUpgrade;
+	auto* Combat = NewObject<ULeakCombatComponent>();
+	TestFalse(TEXT("Cards require enough records"), Combat->ApplyUpgrade(Choice::LivingArmor));
+	Combat->Experience = 500;
+	Combat->ApplyUpgrade(Choice::LivingArmor);
+	const int32 BeforeDuplicate = Combat->Experience;
+	TestFalse(TEXT("Duplicate relic rejected"), Combat->ApplyUpgrade(Choice::LivingArmor));
+	TestEqual(TEXT("Rejected card costs no records"), Combat->Experience, BeforeDuplicate);
+	Combat->ApplyUpgrade(Choice::SteamArmor);
+	Combat->TakeContactHit(1.);
+	Combat->TakeContactHit(1.75);
+	TestEqual(TEXT("Armor reduces the hit and extends immunity"), Combat->Barrier, 38.f);
+	for (int32 Time = 2; Time <= 7; ++Time) Combat->TakeContactHit(Time);
+	TestEqual(TEXT("Damage over the barrier reaches health"), Combat->Health, 96.f);
+	Combat->AdvanceBarrier(36.99);
+	TestEqual(TEXT("Taking a hit resets barrier recovery"), Combat->Barrier, 0.f);
+	Combat->AdvanceBarrier(37.);
+	TestEqual(TEXT("Recover after thirty combat seconds"), Combat->Barrier, 15.f);
+
+	Combat->ApplyUpgrade(Choice::RiotGear);
+	TestFalse(TEXT("Fourth relic cannot enter a full loadout"), Combat->ApplyUpgrade(Choice::Blade));
+	TestFalse(TEXT("Recipe alone cannot evolve a device"), Combat->Loadout.CanTake(Choice::PulseDetonation));
+	for (int32 Rank = 1; Rank < 4; ++Rank) Combat->ApplyUpgrade(Choice::Heater);
+	FRandomStream Random(42);
+	TestTrue(TEXT("Ready evolution is reserved"), Combat->Loadout.Draw(false, Random).Contains(Choice::PulseDetonation));
+	Combat->ApplyUpgrade(Choice::PulseDetonation);
+	TestEqual(TEXT("Evolution keeps the recipe's damage modifier"), Combat->Damage(12.f, ELeakDamage::Arts), 18.f);
+	TestEqual(TEXT("Evolution keeps the device in its slot"), Combat->Loadout.Rank(Choice::Heater), 4);
+	TestFalse(TEXT("An evolution cannot repeat"), Combat->Loadout.CanTake(Choice::PulseDetonation));
+
+	for (int32 Rank = 1; Rank < 4; ++Rank) Combat->ApplyUpgrade(Choice::Sword);
+	for (int32 Rank = 0; Rank < 3; ++Rank) Combat->ApplyUpgrade(Choice::Ballista);
+	const TArray<Choice> LastCard = {Choice::Ballista};
+	TestTrue(TEXT("Only the remaining legal card is dealt"), Combat->Loadout.Draw(false, Random) == LastCard);
+	Combat->ApplyUpgrade(Choice::Ballista);
+	TestFalse(TEXT("Maxed loadout exhausts supply"), Combat->Loadout.HasUpgrades());
+
+	FLeakLoadout Physical;
+	for (int32 Rank = 0; Rank < 4; ++Rank) Physical.Take(Choice::Ballista);
+	Physical.Take(Choice::Blade);
+	TestTrue(TEXT("Recipe obtained after level four also reserves evolution"), Physical.Draw(false, Random).Contains(Choice::PiercingVolley));
+	Physical.Take(Choice::PiercingVolley);
+	TestEqual(TEXT("Volley replaces ordinary bolt damage"), Physical.Ballista().Damage, 52.f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLeakRunTest, "LEAK.Slice.RunFlow",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -94,7 +147,7 @@ bool FLeakRunTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Invalid submission keeps offer open"), Mode->State() == ELeakRunState::Supply);
 	Mode->ChooseUpgrade(0);
 	Mode->ChooseUpgrade(0);
-	TestEqual(TEXT("Only one heater upgrade is applied"), Pawn->Combat->HeaterLevel, 2);
+	TestEqual(TEXT("Only one altar upgrade is applied"), Pawn->Combat->Loadout.Rank(ELeakUpgrade::Heater), 2);
 	TestEqual(TEXT("Only one level is spent"), Pawn->Combat->Level, 2);
 
 	// Keep the player alive while exercising normal spawning and combat up to extraction.
@@ -147,25 +200,53 @@ bool FLeakSnowfieldRoundTripTest::RunTest(const FString& Parameters)
 		return Ground;
 	};
 	const auto StartGround = ReadGround();
+	TInlineComponentArray<UProceduralMeshComponent*> Meshes(Mode);
+	UProceduralMeshComponent* Forest = nullptr;
+	for (auto* Mesh : Meshes)
+		if (Mesh->GetAttachParent() == Mode->Snowfield) Forest = Mesh;
+	if (!TestNotNull(TEXT("Independent forest mesh"), Forest)) return false;
+	auto ReadFirstTrunk = [Forest](FVector& Out)
+	{
+		const auto* Section = Forest->GetProcMeshSection(0);
+		if (!Section || Section->ProcVertexBuffer.Num() < 4) return false;
+		Out = (Section->ProcVertexBuffer[0].Position + Section->ProcVertexBuffer[1].Position) * 0.5;
+		return true;
+	};
+	FVector Trunk;
+	if (!TestTrue(TEXT("Visible forest has tree instances"), ReadFirstTrunk(Trunk))) return false;
+	const FVector Approach = Trunk - FVector(80., 0., 0.);
+	const FVector Stopped = Mode->Snowfield->MoveAroundTrees(Approach, FVector(160., 0., 0.), 28., false);
+	TestTrue(TEXT("Player stops at the near side of the visible trunk"), Stopped.Equals(Trunk - FVector(56., 0., 0.), 0.01));
+	const FVector Spawn = Mode->Snowfield->MoveAroundTrees(Trunk, FVector::ZeroVector, 22., false);
+	TestEqual(TEXT("Enemy spawn is pushed clear of the trunk"), FVector::Dist2D(Spawn, Trunk), 50.);
+	FVector Enemy = Approach;
+	for (int32 Step = 0; Step < 100; ++Step)
+	{
+		const FVector Travel = (Trunk + FVector(100., 0., 0.) - Enemy).GetClampedToMaxSize(4.);
+		Enemy = Mode->Snowfield->MoveAroundTrees(Enemy, Travel, 22., true);
+		if (!TestTrue(TEXT("Pursuing enemy stays outside trunk"), FVector::Dist2D(Enemy, Trunk) >= 49.999)) return false;
+	}
+	TestTrue(TEXT("Enemy passes around the tree"), Enemy.X > Trunk.X);
 	const FIntPoint Post(-256, -512);
 	if (!TestEqual(TEXT("Carved post at the starting fork"), StartGround.FindRef(Post), 27)) return false;
 	const FVector Drop(Post.X, Post.Y, 35.);
 	Mode->ExperienceDrops.Add(Drop);
 	const FVector Start = Pawn->GetActorLocation();
 	const FVector Diagonal = FVector(1., -1., 0.).GetSafeNormal();
-	Pawn->Move(Diagonal, 24.);
+	Pawn->SetActorLocation(Start + Diagonal * 12000.);
 	Mode->Tick(0.05f);
 	TestTrue(TEXT("Both axes cross the old arena boundary"), Pawn->GetActorLocation().X > 2800. && Pawn->GetActorLocation().Y < -2800.);
 	const auto FarGround = ReadGround();
 	TestFalse(TEXT("Starting fork has left the visible terrain"), FarGround.Contains(Post));
 	TestEqual(TEXT("Distant ground covers the same number of tiles"), FarGround.Num(), StartGround.Num());
 	TestTrue(TEXT("Drop retains its world position"), Mode->ExperienceDrops.Contains(Drop));
-	Pawn->Move(-Diagonal, 24.);
+	Pawn->SetActorLocation(Start);
 	Mode->Tick(0.05f);
 	TestTrue(TEXT("Round trip returns to start"), Pawn->GetActorLocation().Equals(Start, 0.01));
 	TestTrue(TEXT("Every returning tile matches its original artwork"), StartGround.OrderIndependentCompareEqual(ReadGround()));
-	const FVector ToPost = FVector(Drop.X, Drop.Y, Start.Z) - Start;
-	Pawn->Move(ToPost.GetSafeNormal(), ToPost.Size() / 500.);
+	FVector ReturningTrunk;
+	TestTrue(TEXT("Returning forest restores its tree positions"), ReadFirstTrunk(ReturningTrunk) && ReturningTrunk.Equals(Trunk));
+	Pawn->SetActorLocation(FVector(Drop.X, Drop.Y, Start.Z));
 	Mode->Tick(0.1f);
 	TestEqual(TEXT("Returning to the post awards experience once"), Pawn->Combat->Experience, 1);
 	TestTrue(TEXT("Collected drop is removed"), Mode->ExperienceDrops.IsEmpty());
@@ -258,7 +339,7 @@ bool FLeakRestartTest::RunTest(const FString& Parameters)
 					if (!NewMode || NewMode == OldMode.Get() || NewMode->Time() <= 0.) return false;
 					ALeakArenaPawn* NewPawn = CastChecked<ALeakArenaPawn>(NewWorld->GetFirstPlayerController()->GetPawn());
 					TestEqual(TEXT("Fresh health"), NewPawn->Combat->Health, 100.f);
-					TestEqual(TEXT("Fresh equipment"), NewPawn->Combat->HeaterLevel, 1);
+					TestEqual(TEXT("Fresh equipment"), NewPawn->Combat->Loadout.Rank(ELeakUpgrade::Heater), 1);
 					TestEqual(TEXT("Fresh kill count"), NewMode->KillCount(), 0);
 					TestTrue(TEXT("Fresh combat clock"), NewMode->State() == ELeakRunState::Combat && NewMode->Time() < 2.);
 					return true;

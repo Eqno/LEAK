@@ -8,6 +8,7 @@ class ALeakArenaMode;
 class UBorder;
 class ULeakCombatComponent;
 class UOverlay;
+class UProgressBar;
 class UTextBlock;
 class UVerticalBox;
 
@@ -52,12 +53,15 @@ private:
 	UPROPERTY() TObjectPtr<UVerticalBox> SpawnControls;
 	UPROPERTY() TObjectPtr<UTextBlock> EnemyCount;
 
+	UPROPERTY() TObjectPtr<UProgressBar> PlayerHealthBar;
 	UPROPERTY() TObjectPtr<UTextBlock> Status;
 	UPROPERTY() TObjectPtr<UBorder> Panel;
 	UPROPERTY() TObjectPtr<UTextBlock> Heading;
 	UPROPERTY() TArray<TObjectPtr<UButton>> Buttons;
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> Captions;
 	FString LastStatus;
+	FString LoadoutSummary;
+	bool bLoadoutComplete = false;
 	int32 LastState = INDEX_NONE;
 	int32 LastLevel = INDEX_NONE;
 };

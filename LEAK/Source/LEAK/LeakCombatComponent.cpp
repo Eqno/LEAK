@@ -1,39 +1,37 @@
 #include "LeakCombatComponent.h"
 
-TArray<ELeakUpgrade> ULeakCombatComponent::AvailableUpgrades() const
+bool ULeakCombatComponent::ApplyUpgrade(ELeakUpgrade Upgrade)
 {
-	TArray<ELeakUpgrade> Options;
-	if (HeaterLevel < 4) Options.Add(ELeakUpgrade::Heater);
-	if (!bHasBlade) Options.Add(ELeakUpgrade::Blade);
-	if (!bHasRiotGear) Options.Add(ELeakUpgrade::RiotGear);
-	return Options;
-}
-
-void ULeakCombatComponent::ApplyUpgrade(ELeakUpgrade Upgrade)
-{
+	if (Experience < ExperienceNeeded() || !Loadout.Take(Upgrade)) return false;
 	Experience -= ExperienceNeeded();
 	++Level;
-	switch (Upgrade)
-	{
-	case ELeakUpgrade::Heater: ++HeaterLevel; break;
-	case ELeakUpgrade::Blade: bHasBlade = true; break;
-	case ELeakUpgrade::RiotGear: bHasRiotGear = true; break;
-	}
+	if (Upgrade == ELeakUpgrade::LivingArmor) Barrier = FLeakLoadout::MaxBarrier;
+	return true;
 }
 
 float ULeakCombatComponent::Damage(float Base, ELeakDamage Type) const
 {
-	const bool bBoosted = Type == ELeakDamage::Physical ? bHasBlade : bHasRiotGear;
+	const bool bBoosted = Loadout.Has(Type == ELeakDamage::Physical ? ELeakUpgrade::Blade : ELeakUpgrade::RiotGear);
 	return Base * (bBoosted ? 1.5f : 1.f);
 }
 
 void ULeakCombatComponent::TakeContactHit(double Now)
 {
-	if (Health > 0.f && Now >= LastContactHit + 0.65)
-	{
-		Health = FMath::Max(0.f, Health - 10.f);
-		LastContactHit = Now;
-	}
+	const bool bArmored = Loadout.Has(ELeakUpgrade::SteamArmor);
+	if (Health <= 0.f || Now < LastContactHit + (bArmored ? 0.85 : 0.65)) return;
+	const float Incoming = bArmored ? 7.f : 10.f;
+	const float Absorbed = FMath::Min(Barrier, Incoming);
+	Barrier -= Absorbed;
+	Health = FMath::Max(0.f, Health - (Incoming - Absorbed));
+	LastContactHit = Now;
+	NextBarrierRegen = Now + 30.;
+}
+
+void ULeakCombatComponent::AdvanceBarrier(double Now)
+{
+	if (!Loadout.Has(ELeakUpgrade::LivingArmor) || Barrier >= FLeakLoadout::MaxBarrier || Now < NextBarrierRegen) return;
+	Barrier = FMath::Min(FLeakLoadout::MaxBarrier, Barrier + 15.f);
+	NextBarrierRegen += 30.;
 }
 
 bool ULeakCombatComponent::StartCast(double Now, const FVector& Facing)
@@ -69,7 +67,7 @@ bool ULeakCombatComponent::IsWarning(double Now) const
 void ULeakCombatComponent::AdvanceHeater(double Now, double Step, const FVector& From, const FVector& To)
 {
 	Embers.RemoveAllSwap([Now](const FLeakEmber& Ember) { return Ember.Expires <= Now; });
-	if (HeaterLevel >= 2 && !From.Equals(To))
+	if (Loadout.Rank(ELeakUpgrade::Heater) >= 2 && !From.Equals(To))
 	{
 		MovingTime += Step;
 		if (MovingTime >= 0.35)
@@ -86,13 +84,12 @@ void ULeakCombatComponent::AdvanceHeater(double Now, double Step, const FVector&
 	{
 		// Interpolate the player's position at the precise end of the warning.
 		HeatCenter = FMath::Lerp(From, To, FMath::Clamp(1. - (Now - WarningEnd) / Step, 0., 1.));
-		static constexpr double Radii[] = {260., 320., 320., 380.};
-		ActiveHeatRadius = Radii[HeaterLevel - 1];
+		ActiveHeatRadius = Loadout.Altar().Radius;
 		++HeatWaveId;
 	}
 	WaveRadius = ActiveHeatRadius * FMath::Clamp((Now - WarningEnd) / 0.45, 0., 1.);
 	if (Now >= WarningEnd + 0.45)
 	{
-		WarningEnd += 0.45 + (HeaterLevel >= 3 ? 7. : 8.) + 0.5;
+		WarningEnd += 0.45 + Loadout.Altar().Cooldown + 0.5;
 	}
 }

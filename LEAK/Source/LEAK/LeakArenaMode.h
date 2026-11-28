@@ -4,6 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/Pawn.h"
 #include "LeakCombatComponent.h"
+#include "Mass/EntityHandle.h"
 #include "MassEntityQuery.h"
 #include "LeakArenaMode.generated.h"
 
@@ -29,6 +30,7 @@ struct FLeakSlugFragment : public FMassFragment
 	float Health = 24.f;
 	double SlowUntil = 0.;
 	int32 LastHeatWave = INDEX_NONE;
+	int32 LastDetonationWave = INDEX_NONE;
 	int32 VisualIndex = INDEX_NONE;
 };
 
@@ -79,6 +81,16 @@ struct FLeakFlash
 	double Expires;
 };
 
+struct FLeakBolt
+{
+	FVector Position;
+	FVector Direction;
+	double RemainingRange;
+	int32 RemainingHits;
+	float Damage;
+	TSet<FMassEntityHandle> Hit;
+};
+
 struct FLeakSlugVisual
 {
 	// The arena owns these components until the death animation ends.
@@ -102,6 +114,7 @@ public:
 	ALeakArenaMode();
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	const ULeakSnowfieldComponent* GetSnowfield() const { return Snowfield; }
 
 	void ChooseUpgrade(int32 Slot);
 	void RestartRun();
@@ -129,6 +142,8 @@ private:
 	int32 PendingDeveloperSpawns = 0;
 #endif
 	void AdvanceShots(FMassExecutionContext& Context, ULeakCombatComponent& Combat, double Step);
+	void AdvanceBolts(FMassEntityManager& Manager, FMassExecutionContext& Context, double Step);
+	void DetonateEmbers(FMassExecutionContext& Context, ULeakCombatComponent& Combat);
 	void DamageSlug(FLeakSlugFragment& Slug, float Damage, const FVector& Source);
 	void ResolveDeaths(FMassEntityManager& Manager, FMassExecutionContext& Context);
 	int32 CreateSlugVisual(double Phase, const FVector& GroundPosition);
@@ -157,8 +172,11 @@ private:
 	FMassArchetypeHandle SlugArchetype;
 	ELeakRunState RunState = ELeakRunState::Combat;
 	TArray<ELeakUpgrade> Offers;
+	FRandomStream SupplyRandom;
+	bool bSupplyExhausted = false;
 	TArray<FVector> ExperienceDrops;
 	TArray<FLeakFireShot> Shots;
+	TArray<FLeakBolt> Bolts;
 	TArray<FLeakFlash> Blasts;
 	TSparseArray<FLeakSlugVisual> SlugVisuals;
 	int32 LivingSlugs = 0;
@@ -168,6 +186,8 @@ private:
 	FVector SlashOrigin = FVector::ZeroVector;
 	FVector SlashDirection = FVector::ForwardVector;
 	double SlashVisibleUntil = -1.;
+	double SlashReach = 0.;
+	double SlashHalfAngle = 0.;
 	double Elapsed = 0.;
 	double Remainder = 0.;
 	double NextSpawn = 0.;
