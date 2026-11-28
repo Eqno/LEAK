@@ -35,7 +35,7 @@ public:
 
 	double NextSlash = 0.;
 	double NextBolt = 0.;
-	double SkillReadyAt = 60.;
+	double SkillReadyAt = ULeakItemConfig::Get().Skill.ChargeSeconds;
 	bool IsCasting() const { return WaveIndex >= 0; }
 	bool StartCast(double Now, const FVector& Facing);
 	bool TakeFireWave(double Now, int32& Rays);
@@ -44,7 +44,7 @@ public:
 	// Negative radii indicate that the wave is outside its expansion phase.
 	double PreviousRadius = -1.;
 	double WaveRadius = -1.;
-	double WarningEnd = 8.5;
+	double WarningEnd = Loadout.Altar().Cooldown + ULeakItemConfig::Get().WarningSeconds;
 	int32 HeatWaveId = 0;
 	FVector HeatCenter = FVector::ZeroVector;
 	bool IsWarning(double Now) const;
@@ -52,7 +52,7 @@ public:
 	TArray<FLeakEmber> Embers;
 
 private:
-	double LastContactHit = -1.;
+	double LastContactHit = -TNumericLimits<double>::Max();
 	double NextBarrierRegen = 0.;
 	double CastStart = 0.;
 	int32 WaveIndex = -1;

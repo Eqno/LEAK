@@ -36,7 +36,7 @@ inline const FLeakRunRules& LeakRunRules(bool bFull)
 		{300., 1.3, 6, Pattern::AllSides,       0, TEXT("四面合围")},
 		{420., 1.2, 7, Pattern::Pincer,         3, TEXT("猎狗夹击")}
 	};
-	static const FLeakRunRules Slice{90., 3, 300, 50, true, false, SliceFirst, SliceWaves};
-	static const FLeakRunRules Full{480., 4, 300, 35, false, true, FullFirst, FullWaves};
+	static const FLeakRunRules Slice{90., 3, 300, ULeakItemConfig::Get().SliceDamageBonusPercent, true, false, SliceFirst, SliceWaves};
+	static const FLeakRunRules Full{480., 4, 300, ULeakItemConfig::Get().FullDamageBonusPercent, false, true, FullFirst, FullWaves};
 	return bFull ? Full : Slice;
 }

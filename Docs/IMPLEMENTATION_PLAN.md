@@ -6,7 +6,7 @@
 
 工程入口为 `ALeakArenaMode`。`ALeakArenaPawn` 负责相机相对移动与朝向记录；`ULeakCombatComponent` 负责生命、技力、武器／装置、收藏品、攻击冷却与技能施放状态；`ALeakArenaMode` 在固定步长内驱动刷怪、追踪、接触伤害、命中判定、击杀回收与胜负判定。敌群由 `MassEntity` 驱动战斗，每只源石虫使用独立的 Spine 骨骼播放动作。[主循环源码](../LEAK/Source/LEAK/LeakArenaMode.cpp) · [战斗组件源码](../LEAK/Source/LEAK/LeakCombatComponent.cpp)
 
-当前 90 秒切片已在代码中接入首批局内构筑。长剑、源石祭坛和弩炮均有四级成长，两个装置各有一条藏品进阶配方。装备数值、选卡条件和文案集中在 [LeakLoadout.cpp](../LEAK/Source/LEAK/LeakLoadout.cpp)。HUD 和结算界面使用同一份本局装备与藏品清单。
+当前 90 秒切片已在代码中接入首批局内构筑。长剑、源石祭坛和弩炮均有四级成长，两个装置各有一条藏品进阶配方。物品名称、图标、逐级数值、卡池权重与进阶配方在 [DefaultLeakItems.ini](../LEAK/Config/DefaultLeakItems.ini) 中维护。[LeakLoadout.cpp](../LEAK/Source/LEAK/LeakLoadout.cpp) 读取这些配置，筛选可选升级并生成说明。HUD 和结算界面使用同一份本局装备与藏品清单。
 
 | 模块 | 职责与改动方向 |
 | --- | --- |

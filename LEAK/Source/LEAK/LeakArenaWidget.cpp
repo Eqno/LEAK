@@ -6,6 +6,10 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/ButtonSlot.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
@@ -13,9 +17,52 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Components/WrapBox.h"
+#include "Brushes/SlateColorBrush.h"
 #include "Engine/World.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "Rendering/DrawElementTypes.h"
+
+namespace
+{
+const FLinearColor PanelInk(0.016f, 0.018f, 0.021f, 0.94f);
+const FLinearColor SecondaryText(0.71f, 0.73f, 0.74f);
+const FLinearColor RecordLime(0.66f, 0.82f, 0.05f);
+const FLinearColor SignalYellow(1.f, 0.78f, 0.05f);
+
+UTextBlock* MakeLabel(UWidgetTree* Tree, int32 Size, FLinearColor Color = FLinearColor::White)
+{
+	auto* Label = Tree->ConstructWidget<UTextBlock>();
+	Label->SetFontSize(Size);
+	Label->SetColorAndOpacity(FSlateColor(Color));
+	return Label;
+}
+
+void UpdateLabel(UTextBlock* Label, const FString& Value)
+{
+	if (Label->GetText().ToString() != Value) Label->SetText(FText::FromString(Value));
+}
+
+void SetLoadoutTexture(UImage* Icon, const FString& Asset, float Size)
+{
+	auto* Texture = Asset.IsEmpty() ? nullptr : LoadObject<UTexture2D>(nullptr, *Asset);
+	Icon->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	Icon->SetBrushFromTexture(Texture);
+	if (Texture)
+	{
+		const FVector2D Pixels(Texture->GetSizeX(), Texture->GetSizeY());
+		Icon->SetDesiredSizeOverride(Pixels * (Size / Pixels.GetMax()));
+	}
+}
+
+UImage* MakeHudIcon(UWidgetTree* Tree, const FString& Asset, float Size)
+{
+	auto* Icon = Tree->ConstructWidget<UImage>();
+	SetLoadoutTexture(Icon, Asset, Size);
+	return Icon;
+}
+}
 
 ULeakSpawnButton::ULeakSpawnButton(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -46,7 +93,7 @@ void ULeakArenaWidget::NativeOnInitialized()
 
 	UBorder* Strip = WidgetTree->ConstructWidget<UBorder>();
 	HudStrip = Strip;
-	Strip->SetBrushColor(FLinearColor(0.015f, 0.035f, 0.05f, 0.92f));
+	Strip->SetBrushColor(PanelInk);
 	Strip->SetPadding(FMargin(16, 10));
 	UOverlaySlot* HudSlot = Root->AddChildToOverlay(Strip);
 	HudSlot->SetHorizontalAlignment(HAlign_Left);
@@ -54,40 +101,121 @@ void ULeakArenaWidget::NativeOnInitialized()
 	HudSlot->SetPadding(FMargin(18));
 	UVerticalBox* Hud = WidgetTree->ConstructWidget<UVerticalBox>();
 	Strip->SetContent(Hud);
-	USizeBox* HealthBarSize = WidgetTree->ConstructWidget<USizeBox>();
-	HealthBarSize->SetWidthOverride(240.f);
-	HealthBarSize->SetHeightOverride(14.f);
-	UVerticalBoxSlot* HealthSlot = Hud->AddChildToVerticalBox(HealthBarSize);
-	HealthSlot->SetHorizontalAlignment(HAlign_Left);
-	HealthSlot->SetPadding(FMargin(0, 0, 0, 4));
-	PlayerHealthBar = WidgetTree->ConstructWidget<UProgressBar>();
-	PlayerHealthBar->SetFillColorAndOpacity(FLinearColor(0.85f, 0.08f, 0.07f));
-	HealthBarSize->SetContent(PlayerHealthBar);
-	Status = WidgetTree->ConstructWidget<UTextBlock>();
-	Status->SetFontSize(17);
-	Hud->AddChildToVerticalBox(Status);
+	auto AddPair = [&](UVerticalBox* Parent, UWidget* Left, UTextBlock* Right)
+	{
+		auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+		Parent->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 0, 0, 2));
+		auto* LeftSlot = Row->AddChildToHorizontalBox(Left);
+		LeftSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		LeftSlot->SetVerticalAlignment(VAlign_Center);
+		Row->AddChildToHorizontalBox(Right)->SetVerticalAlignment(VAlign_Center);
+	};
+	WaveStatus = MakeLabel(WidgetTree, 14, SecondaryText);
+	Clock = MakeLabel(WidgetTree, 22);
+	AddPair(Hud, WaveStatus, Clock);
+	auto* OperatorRow = WidgetTree->ConstructWidget<UHorizontalBox>();
+	Hud->AddChildToVerticalBox(OperatorRow)->SetPadding(FMargin(0, 3, 0, 4));
+	auto* Portrait = MakeHudIcon(WidgetTree, ULeakItemConfig::Get().PortraitIcon, 56.f);
+	OperatorRow->AddChildToHorizontalBox(Portrait)->SetVerticalAlignment(VAlign_Center);
+	auto* Vitals = WidgetTree->ConstructWidget<UVerticalBox>();
+	auto* VitalsSlot = OperatorRow->AddChildToHorizontalBox(Vitals);
+	VitalsSlot->SetPadding(FMargin(8, 0, 0, 0));
+	VitalsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	auto* HealthLabel = MakeLabel(WidgetTree, 13, SecondaryText);
+	HealthLabel->SetText(FText::FromString(TEXT("生命")));
+	HealthValue = MakeLabel(WidgetTree, 13);
+	AddPair(Vitals, HealthLabel, HealthValue);
+	auto AddBar = [&](float Height, const FLinearColor& Color)
+	{
+		USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>();
+		Size->SetMinDesiredWidth(180.f);
+		Size->SetHeightOverride(Height);
+		UVerticalBoxSlot* BarSlot = Vitals->AddChildToVerticalBox(Size);
+		BarSlot->SetPadding(FMargin(0, 0, 0, 4));
+		UProgressBar* Bar = WidgetTree->ConstructWidget<UProgressBar>();
+		FProgressBarStyle Style = Bar->GetWidgetStyle();
+		Style.SetBackgroundImage(FSlateColorBrush(FLinearColor(0.12f, 0.13f, 0.14f)));
+		Style.SetFillImage(FSlateColorBrush(FLinearColor::White));
+		Bar->SetWidgetStyle(Style);
+		Bar->SetBorderPadding(FVector2D::ZeroVector);
+		Bar->SetFillColorAndOpacity(Color);
+		Size->SetContent(Bar);
+		return Bar;
+	};
+	PlayerHealthBar = AddBar(9.f, FLinearColor(0.88f, 0.14f, 0.12f));
+	auto* ExperienceLabel = WidgetTree->ConstructWidget<UHorizontalBox>();
+	ExperienceLabel->AddChildToHorizontalBox(MakeHudIcon(WidgetTree, ULeakItemConfig::Get().RecordIcon, 22.f))->SetVerticalAlignment(VAlign_Center);
+	LevelLabel = MakeLabel(WidgetTree, 13, RecordLime);
+	ExperienceLabel->AddChildToHorizontalBox(LevelLabel)->SetPadding(FMargin(4, 0, 0, 0));
+	ExperienceValue = MakeLabel(WidgetTree, 13);
+	AddPair(Vitals, ExperienceLabel, ExperienceValue);
+	PlayerExperienceBar = AddBar(6.f, RecordLime);
+	auto* SkillRow = WidgetTree->ConstructWidget<UHorizontalBox>();
+	Hud->AddChildToVerticalBox(SkillRow)->SetPadding(FMargin(0, 3, 0, 0));
+	SkillIcon = MakeHudIcon(WidgetTree, ULeakItemConfig::Get().Skill.Icon, 32.f);
+	SkillRow->AddChildToHorizontalBox(SkillIcon)->SetVerticalAlignment(VAlign_Center);
+	SkillStatus = MakeLabel(WidgetTree, 14);
+	auto* SkillTextSlot = SkillRow->AddChildToHorizontalBox(SkillStatus);
+	SkillTextSlot->SetVerticalAlignment(VAlign_Center);
+	SkillTextSlot->SetPadding(FMargin(8, 0, 0, 0));
+	InventoryPanel = WidgetTree->ConstructWidget<UBorder>();
+	InventoryPanel->SetBrushColor(PanelInk);
+	InventoryPanel->SetPadding(FMargin(12, 8));
+	auto* InventorySlot = Root->AddChildToOverlay(InventoryPanel);
+	InventorySlot->SetHorizontalAlignment(HAlign_Left);
+	InventorySlot->SetVerticalAlignment(VAlign_Bottom);
+	InventorySlot->SetPadding(FMargin(18));
+	HudInventory = WidgetTree->ConstructWidget<UVerticalBox>();
+	InventoryPanel->SetContent(HudInventory);
 
 	Panel = WidgetTree->ConstructWidget<UBorder>();
-	Panel->SetBrushColor(FLinearColor(0.02f, 0.04f, 0.055f, 0.97f));
+	Panel->SetBrushColor(PanelInk);
 	Panel->SetPadding(FMargin(26, 20));
 	UOverlaySlot* Center = Root->AddChildToOverlay(Panel);
 	Center->SetHorizontalAlignment(HAlign_Center);
 	Center->SetVerticalAlignment(VAlign_Center);
 	UVerticalBox* Menu = WidgetTree->ConstructWidget<UVerticalBox>();
-	Panel->SetContent(Menu);
+	auto* MenuSize = WidgetTree->ConstructWidget<USizeBox>();
+	MenuSize->SetMinDesiredWidth(330.f);
+	MenuSize->SetMaxDesiredWidth(450.f);
+	MenuSize->SetContent(Menu);
+	Panel->SetContent(MenuSize);
 	Heading = WidgetTree->ConstructWidget<UTextBlock>();
 	Heading->SetFontSize(22);
 	Menu->AddChildToVerticalBox(Heading)->SetPadding(FMargin(0, 0, 0, 12));
+	ResultInventory = WidgetTree->ConstructWidget<UVerticalBox>();
+	Menu->AddChildToVerticalBox(ResultInventory);
 	for (int32 Index = 0; Index < 3; ++Index)
 	{
 		UButton* Button = WidgetTree->ConstructWidget<UButton>();
-		UTextBlock* Caption = WidgetTree->ConstructWidget<UTextBlock>();
-		Caption->SetFontSize(16);
-		Caption->SetColorAndOpacity(FSlateColor(FLinearColor(0.02f, 0.04f, 0.055f)));
-		Button->SetContent(Caption);
+		FButtonStyle CardStyle = Button->GetStyle();
+		CardStyle.SetNormal(FSlateColorBrush(FLinearColor(0.82f, 0.84f, 0.84f)));
+		CardStyle.SetHovered(FSlateColorBrush(SignalYellow));
+		CardStyle.SetPressed(FSlateColorBrush(FLinearColor(0.82f, 0.58f, 0.03f)));
+		Button->SetStyle(CardStyle);
+		UTextBlock* Caption = MakeLabel(WidgetTree, 17, FLinearColor(0.012f, 0.014f, 0.016f));
+		Caption->SetAutoWrapText(true);
+		auto* Detail = MakeLabel(WidgetTree, 14, FLinearColor(0.06f, 0.07f, 0.08f));
+		Detail->SetAutoWrapText(true);
+		auto* Copy = WidgetTree->ConstructWidget<UVerticalBox>();
+		Copy->AddChildToVerticalBox(Caption);
+		Copy->AddChildToVerticalBox(Detail)->SetPadding(FMargin(0, 3, 0, 0));
+		auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+		auto* Icon = WidgetTree->ConstructWidget<UImage>();
+		auto* IconSlot = Row->AddChildToHorizontalBox(Icon);
+		IconSlot->SetVerticalAlignment(VAlign_Center);
+		IconSlot->SetPadding(FMargin(0, 0, 10, 0));
+		auto* CopySlot = Row->AddChildToHorizontalBox(Copy);
+		CopySlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		CopySlot->SetVerticalAlignment(VAlign_Center);
+		auto* ContentSlot = CastChecked<UButtonSlot>(Button->AddChild(Row));
+		ContentSlot->SetHorizontalAlignment(HAlign_Fill);
+		ContentSlot->SetPadding(FMargin(12, 7));
+		ChoiceIcons.Add(Icon);
 		Menu->AddChildToVerticalBox(Button)->SetPadding(FMargin(0, 4));
 		Buttons.Add(Button);
 		Captions.Add(Caption);
+		ChoiceDetails.Add(Detail);
 	}
 	Buttons[0]->OnClicked.AddDynamic(this, &ULeakArenaWidget::First);
 	Buttons[1]->OnClicked.AddDynamic(this, &ULeakArenaWidget::Second);
@@ -103,7 +231,7 @@ void ULeakArenaWidget::BuildDeveloperPanel(UOverlay* Root)
 {
 	DeveloperPanel = WidgetTree->ConstructWidget<UBorder>();
 	DeveloperPanel->SetPadding(FMargin(16, 10));
-	DeveloperPanel->SetBrushColor(FLinearColor(0.015f, 0.035f, 0.05f, 0.92f));
+	DeveloperPanel->SetBrushColor(PanelInk);
 	UOverlaySlot* DeveloperSlot = Root->AddChildToOverlay(DeveloperPanel);
 	DeveloperSlot->SetHorizontalAlignment(HAlign_Right);
 	DeveloperSlot->SetVerticalAlignment(VAlign_Top);
@@ -172,33 +300,75 @@ void ULeakArenaWidget::SwitchMap()
 #endif
 }
 
+void ULeakArenaWidget::FillInventory(UVerticalBox* Box, const FLeakLoadout& Loadout)
+{
+	Box->ClearChildren();
+	auto AddRow = [&](const TCHAR* Group, const TArray<FLeakHeldItem>& Items)
+	{
+		auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+		Box->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 3, 0, 0));
+		auto* GroupLabel = MakeLabel(WidgetTree, 13, SecondaryText);
+		GroupLabel->SetText(FText::FromString(FString::Printf(TEXT("%s %d/%d"), Group, Items.Num(), Loadout.Slots())));
+		Row->AddChildToHorizontalBox(GroupLabel)->SetPadding(FMargin(0, 3, 10, 0));
+		auto* ItemsBox = WidgetTree->ConstructWidget<UWrapBox>();
+		ItemsBox->SetExplicitWrapSize(true);
+		ItemsBox->SetWrapSize(Box == HudInventory ? 234.f : 272.f);
+		ItemsBox->SetInnerSlotPadding(FVector2D(10, 3));
+		Row->AddChildToHorizontalBox(ItemsBox);
+		for (const FLeakHeldItem& Item : Items)
+		{
+			auto* ItemBox = WidgetTree->ConstructWidget<UHorizontalBox>();
+			ItemsBox->AddChildToWrapBox(ItemBox);
+			auto* Icon = WidgetTree->ConstructWidget<UImage>();
+			SetLoadoutTexture(Icon, FLeakLoadout::IconAsset(Item.Id), 22.f);
+			auto* IconSlot = ItemBox->AddChildToHorizontalBox(Icon);
+			IconSlot->SetVerticalAlignment(VAlign_Center);
+			auto* Label = MakeLabel(WidgetTree, 13);
+			Label->SetText(FText::FromString(Item.Label));
+			auto* LabelSlot = ItemBox->AddChildToHorizontalBox(Label);
+			LabelSlot->SetVerticalAlignment(VAlign_Center);
+			LabelSlot->SetPadding(FMargin(3, 0, 0, 0));
+		}
+	};
+	AddRow(TEXT("装备"), Loadout.HeldEquipment());
+	AddRow(TEXT("藏品"), Loadout.HeldRelics());
+}
+
 void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComponent& Combat)
 {
 #if !UE_BUILD_SHIPPING
 	RefreshDeveloperPanel(Mode);
 #endif
 	const int32 Remaining = FMath::CeilToInt(Mode.Duration() - Mode.Time());
-	const int32 Charge = FMath::Clamp(FMath::FloorToInt(60. - (Combat.SkillReadyAt - Mode.Time())), 0, 60);
-	const FString Skill = Combat.IsCasting() ? TEXT("施放中") : Charge == 60 ? TEXT("就绪 · 空格施放") : FString::Printf(TEXT("%d/60"), Charge);
+	const auto& SkillConfig = ULeakItemConfig::Get().Skill;
+	const int32 Charge = FMath::Clamp(FMath::FloorToInt(SkillConfig.ChargeSeconds - (Combat.SkillReadyAt - Mode.Time())), 0, SkillConfig.ChargeSeconds);
+	const FString Skill = Combat.IsCasting() ? TEXT("施放中") : Charge == SkillConfig.ChargeSeconds ? TEXT("就绪 · 空格施放") : FString::Printf(TEXT("%d/%d"), Charge, SkillConfig.ChargeSeconds);
 	if (LastRewardRevision != Mode.RewardRevision)
 	{
-		LoadoutSummary = Combat.Loadout.Summary();
+		FillInventory(HudInventory, Combat.Loadout);
 	}
-	const FString XP = Mode.SupplyExhausted() ? TEXT("升级已满") : FString::Printf(TEXT("%d/%d"), Combat.Experience, Combat.ExperienceNeeded());
+	const int32 ExperienceNeeded = Combat.ExperienceNeeded();
+	const FString XP = Mode.SupplyExhausted() ? TEXT("升级已满") : FString::Printf(TEXT("%d/%d"), Combat.Experience, ExperienceNeeded);
 	const FString Barrier = Combat.Loadout.Has(ELeakUpgrade::LivingArmor)
-		? FString::Printf(TEXT("　屏障 %.0f/%.0f"), Combat.Barrier, FLeakLoadout::MaxBarrier) : FString();
+		? FString::Printf(TEXT("　屏障 %.0f/%.0f"), Combat.Barrier, ULeakItemConfig::Get().MaxBarrier) : FString();
 	PlayerHealthBar->SetPercent(FMath::Clamp(Combat.Health / Combat.MaxHealth, 0.f, 1.f));
-	const FString Line = FString::Printf(TEXT("%s　剩余 %d:%02d　击杀 %d\n生命 %.0f/%.0f%s　等级 %d　作战记录 %s　日冕重烈 %s\n%s"),
-		Mode.Wave().Name, Remaining / 60, Remaining % 60, Mode.KillCount(), Combat.Health, Combat.MaxHealth, *Barrier, Combat.Level, *XP, *Skill, *LoadoutSummary);
-	if (Line != LastStatus)
-	{
-		LastStatus = Line;
-		Status->SetText(FText::FromString(Line));
-	}
+	PlayerExperienceBar->SetPercent(Mode.SupplyExhausted() ? 1.f : FMath::Clamp(float(Combat.Experience) / ExperienceNeeded, 0.f, 1.f));
+	UpdateLabel(WaveStatus, FString::Printf(TEXT("%s　击杀 %d"), Mode.Wave().Name, Mode.KillCount()));
+	UpdateLabel(Clock, FString::Printf(TEXT("%d:%02d"), Remaining / 60, Remaining % 60));
+	UpdateLabel(HealthValue, FString::Printf(TEXT("%.0f / %.0f%s"), Combat.Health, Combat.MaxHealth, *Barrier));
+	UpdateLabel(LevelLabel, FString::Printf(TEXT("等级 %d"), Combat.Level));
+	UpdateLabel(ExperienceValue, Mode.SupplyExhausted() ? XP : FString::Printf(TEXT("经验 %s"), *XP));
+	UpdateLabel(SkillStatus, FString::Printf(TEXT("%s　%s"), *SkillConfig.Name, *Skill));
+	const bool bSkillAvailable = Combat.IsCasting() || Charge == SkillConfig.ChargeSeconds;
+	SkillIcon->SetColorAndOpacity(bSkillAvailable ? FLinearColor::White : FLinearColor(0.5f, 0.5f, 0.5f));
+	SkillStatus->SetColorAndOpacity(FSlateColor(bSkillAvailable ? SignalYellow : SecondaryText));
 	if (LastState == int32(Mode.State()) && LastRewardRevision == Mode.RewardRevision) return;
 	LastState = int32(Mode.State());
 	LastRewardRevision = Mode.RewardRevision;
 	const bool bSelect = Mode.State() == ELeakRunState::SelectMode;
+	const bool bResult = Mode.State() == ELeakRunState::Victory || Mode.State() == ELeakRunState::Defeat;
+	InventoryPanel->SetVisibility(bSelect || bResult ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	ResultInventory->SetVisibility(bResult ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	HudStrip->SetVisibility(bSelect ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	if (Mode.State() == ELeakRunState::Combat)
 	{
@@ -217,19 +387,26 @@ void ULeakArenaWidget::Refresh(const ALeakArenaMode& Mode, const ULeakCombatComp
 	{
 		const FString Evolution = Mode.FirstEvolution < 0. ? FString() : FString::Printf(TEXT("\n首次进阶 %d:%02d"),
 			int32(Mode.FirstEvolution) / 60, int32(Mode.FirstEvolution) % 60);
-		const FString Summary = FString::Printf(TEXT("%s\n生存 %.1f 秒　击杀 %d%s\n%s"),
-			Mode.State() == ELeakRunState::Victory ? TEXT("作战完成") : TEXT("作战失败"), Mode.Time(), Mode.KillCount(), *Evolution, *LoadoutSummary);
+		const FString Summary = FString::Printf(TEXT("%s\n生存 %.1f 秒　击杀 %d%s"),
+			Mode.State() == ELeakRunState::Victory ? TEXT("作战完成") : TEXT("作战失败"), Mode.Time(), Mode.KillCount(), *Evolution);
 		Heading->SetText(FText::FromString(Summary));
+		FillInventory(ResultInventory, Combat.Loadout);
 	}
 	for (int32 Index = 0; Index < Buttons.Num(); ++Index)
 	{
 		const bool bVisible = bSelect ? Index < 2 : bSupply ? Mode.Choices().IsValidIndex(Index) : Index == 0;
 		Buttons[Index]->SetVisibility(bVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		if (!bVisible) continue;
+		if (bSupply) SetLoadoutTexture(ChoiceIcons[Index], FLeakLoadout::IconAsset(Mode.Choices()[Index]), 44.f);
+		else ChoiceIcons[Index]->SetVisibility(ESlateVisibility::Collapsed);
 		FString Label = TEXT("重新开始");
 		if (bSelect) Label = Index == 0 ? TEXT("8 分钟作战") : TEXT("90 秒切片");
 		else if (bSupply) Label = Combat.Loadout.Describe(Mode.Choices()[Index]);
-		Captions[Index]->SetText(FText::FromString(Label));
+		FString Title, Detail;
+		if (!Label.Split(TEXT("\n"), &Title, &Detail)) Title = Label;
+		Captions[Index]->SetText(FText::FromString(Title.TrimEnd()));
+		ChoiceDetails[Index]->SetText(FText::FromString(Detail));
+		ChoiceDetails[Index]->SetVisibility(Detail.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
 }
 

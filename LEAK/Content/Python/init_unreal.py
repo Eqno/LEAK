@@ -40,16 +40,13 @@ def configure_texture(texture, settings):
         raise RuntimeError(f"Could not save {texture.get_path_name()}")
 
 
-def prepare_map_texture(map_name, name):
+def import_texture(source, folder, hash_tag):
     assets = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
-    folder = f"/Game/Maps/{map_name}"
-    texture_path = f"{folder}/{name}"
+    texture_path = f"{folder}/{source.stem}"
     tools = unreal.AssetToolsHelpers.get_asset_tools()
-    project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
-    source = project.parent / "AssetsSource/Maps" / map_name / f"{name}.png"
     sheet = assets.load_asset(texture_path) if assets.does_asset_exist(texture_path) else None
     digest = sha256(source.read_bytes()).hexdigest() if source.is_file() else None
-    if digest and (not sheet or assets.get_metadata_tag(sheet, "SamiGroundSourceHash") != digest):
+    if digest and (not sheet or assets.get_metadata_tag(sheet, hash_tag) != digest):
         task = unreal.AssetImportTask()
         task.set_editor_property("filename", str(source))
         task.set_editor_property("destination_path", folder)
@@ -59,16 +56,35 @@ def prepare_map_texture(map_name, name):
         if not task.get_editor_property("imported_object_paths"):
             raise RuntimeError(f"Could not update {texture_path} from {source}")
         sheet = assets.load_asset(texture_path)
-        assets.set_metadata_tag(sheet, "SamiGroundSourceHash", digest)
+        assets.set_metadata_tag(sheet, hash_tag, digest)
         if not assets.save_loaded_asset(sheet, only_if_is_dirty=False):
             raise RuntimeError(f"Could not save updated {texture_path}")
     if not sheet:
         raise RuntimeError(f"Could not import {texture_path}")
+    return sheet
+
+
+def prepare_map_texture(map_name, name):
+    project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+    source = project.parent / "AssetsSource/Maps" / map_name / f"{name}.png"
+    sheet = import_texture(source, f"/Game/Maps/{map_name}", "SamiGroundSourceHash")
     configure_texture(sheet, {
         "filter": unreal.TextureFilter.TF_NEAREST,
         "mip_gen_settings": unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS,
     })
     return sheet
+
+
+def prepare_loadout_icons():
+    project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+    for source in sorted((project.parent / "AssetsSource/UI/Loadout").glob("T_*.png")):
+        icon = import_texture(source, "/Game/UI/Loadout", "LoadoutIconSourceHash")
+        configure_texture(icon, {
+            "lod_group": unreal.TextureGroup.TEXTUREGROUP_UI,
+            "compression_settings": unreal.TextureCompressionSettings.TC_EDITOR_ICON,
+            "filter": unreal.TextureFilter.TF_BILINEAR,
+            "mip_gen_settings": unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS,
+        })
 
 
 def prepare_arena_art():
@@ -109,3 +125,4 @@ import_character("OriginiumSlug", "enemy_1007_slime")
 import_character("Hound", "enemy_1000_gopro")
 import_character("HeavyDefender", "enemy_1006_shield")
 prepare_arena_art()
+prepare_loadout_icons()

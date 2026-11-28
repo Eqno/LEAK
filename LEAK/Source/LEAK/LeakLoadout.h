@@ -1,36 +1,17 @@
 #pragma once
 
-#include "CoreMinimal.h"
+#include "LeakItemConfig.h"
 
-enum class ELeakUpgrade : uint8
+struct FLeakHeldItem
 {
-	Sword, Heater, Ballista, Blade, RiotGear, LivingArmor, SteamArmor, PulseDetonation, PiercingVolley, Recovery, CloudTotem
-};
-
-struct FLeakSwordStats
-{
-	double Cooldown, Reach, HalfAngle;
-	float Damage;
-};
-
-struct FLeakAltarStats
-{
-	double Cooldown, Radius;
-	float Damage;
-};
-
-struct FLeakBoltStats
-{
-	double Cooldown, Range;
-	int32 Pierce;
-	float Damage;
+	ELeakUpgrade Id;
+	FString Label;
 };
 
 struct FLeakLoadout
 {
 	void Initialize(int32 Slots, bool bStartsWithAltar, int32 DamageBonusPercent);
-	int32 RelicBonusPercent = 50;
-	static constexpr float MaxBarrier = 45.f;
+	int32 RelicBonusPercent = ULeakItemConfig::Get().SliceDamageBonusPercent;
 	int32 Rank(ELeakUpgrade Item) const { return Ranks.FindRef(Item); }
 	bool Has(ELeakUpgrade Item) const { return Ranks.Contains(Item); }
 	const FLeakSwordStats& Sword() const;
@@ -44,6 +25,10 @@ struct FLeakLoadout
 	TArray<ELeakUpgrade> Draw(bool bIncludeEvolutions, FRandomStream& Random) const;
 	TArray<ELeakUpgrade> DrawChest(FRandomStream& Random) const;
 	FString Describe(ELeakUpgrade Choice) const;
+	static const FString& IconAsset(ELeakUpgrade Choice);
+	TArray<FLeakHeldItem> HeldEquipment() const;
+	TArray<FLeakHeldItem> HeldRelics() const;
+	int32 Slots() const { return SlotLimit; }
 	FString Summary() const;
 
 private:

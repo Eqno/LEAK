@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "LeakArenaMode.h"
+#include "Camera/CameraComponent.h"
 #include "LeakSnowfieldComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "LeakArenaWidget.h"
@@ -261,6 +262,62 @@ bool FLeakFullRunTest::RunTest(const FString& Parameters)
 	Mode->Elapsed = 479.99;
 	Mode->Tick(0.1f);
 	TestTrue(TEXT("Eight minutes ends the run"), Mode->State() == ELeakRunState::Victory);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLeakOffscreenSpawnTest, "LEAK.Arena.OffscreenSpawns",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FLeakOffscreenSpawnTest::RunTest(const FString& Parameters)
+{
+	FTestWorldWrapper Wrapper;
+	if (!Wrapper.CreateTestWorld(EWorldType::Game)) return false;
+	UWorld* World = Wrapper.GetTestWorld();
+	World->GetWorldSettings()->DefaultGameMode = ALeakArenaMode::StaticClass();
+	if (!Wrapper.BeginPlayInTestWorld()) return false;
+	auto* Mode = World->GetAuthGameMode<ALeakArenaMode>();
+	auto* Controller = World->SpawnActor<APlayerController>();
+	auto* Pawn = World->SpawnActor<ALeakArenaPawn>();
+	if (!Mode || !Controller || !Pawn) return false;
+	Controller->Possess(Pawn);
+	Mode->Tick(0.f);
+
+	// This view contains the entire old 1700 cm slice spawn ring.
+	auto* Camera = Pawn->FindComponentByClass<UCameraComponent>();
+	if (!Camera) return false;
+	Camera->OrthoWidth = 10000.f;
+	Camera->AspectRatio = 2.f;
+	Pawn->SetActorLocationAndRotation(FVector(3200., -2400., 50.), FRotator(0., 117., 0.));
+	Mode->Tick(0.f);
+	if (!TestTrue(TEXT("Updated spawn view"), Mode->bHasSpawnView)) return false;
+
+	auto& Manager = World->GetSubsystem<UMassEntitySubsystem>()->GetMutableEntityManager();
+	Mode->SpawnGroup(Manager);
+	Mode->bFullRun = true;
+	Mode->WaveIndex = 4;
+	Mode->Elapsed = 420.;
+	Mode->SpawnGroup(Manager);
+	int32 Expected = LeakRunRules(false).Waves[0].Batch + Mode->Wave().Batch;
+#if !UE_BUILD_SHIPPING
+	Mode->PendingDeveloperSpawns = 3;
+	Mode->SpawnDeveloperBatch();
+	Expected += 3;
+	TestEqual(TEXT("Developer batch was placed"), Mode->PendingDeveloperSpawns, 0);
+#endif
+	TestEqual(TEXT("Every requested enemy spawned"), Mode->LivingSlugs, Expected);
+	const double HalfWidth = Camera->OrthoWidth * 0.5;
+	const double HalfHeight = HalfWidth / Camera->AspectRatio;
+	for (const FLeakSlugVisual& Enemy : Mode->SlugVisuals)
+	{
+		const FVector Offset = Enemy.GroundPosition - Camera->GetComponentLocation();
+		const double X = FMath::Abs(FVector::DotProduct(Offset, Camera->GetRightVector()));
+		const double Y = FMath::Abs(FVector::DotProduct(Offset, Camera->GetUpVector()));
+		const double Radius = Mode->EnemyVisualRadii[int32(Enemy.Kind)];
+		TestTrue(TEXT("Whole enemy clears the rotated camera after obstacle correction"),
+			X > HalfWidth + Radius || Y > HalfHeight + Radius);
+	}
+	Mode->bHasSpawnView = false;
+	TestFalse(TEXT("Missing view defers spawning"), Mode->SpawnEnemyAtEdge(Manager, 0, 0.5));
 	return true;
 }
 

@@ -49,6 +49,7 @@ public:
 	void Move(const FVector& Direction, double Step);
 	void InterpolateMovement(double Alpha);
 	void PlaySlash(const FVector& Direction);
+	void PlayCastAnimation(double Duration);
 	void AddContactShadow(UStaticMesh* Plane, UMaterialInterface* Material);
 	void UpdateHurtTint(double Now);
 	void SetRunAnimationState(ELeakRunState State);
@@ -83,6 +84,7 @@ struct FLeakFlash
 {
 	FVector Position;
 	double Expires;
+	double Radius;
 };
 
 struct FLeakExperienceDrop
@@ -159,13 +161,14 @@ public:
 private:
 	friend class FLeakSnowfieldRoundTripTest;
 	friend class FLeakFullRunTest;
+	friend class FLeakOffscreenSpawnTest;
 	void Simulate(ALeakArenaPawn& Pawn, const FVector& Movement, double Step);
-	void SpawnGroup(FMassEntityManager& Manager, const FVector& PlayerPosition);
-	void SpawnSlug(FMassEntityManager& Manager, FVector Position, ELeakEnemy Kind = ELeakEnemy::Slug);
-	void UpdateEntryOffsets(const APlayerController& Controller, const FVector& PlayerPosition);
+	void SpawnGroup(FMassEntityManager& Manager);
+	bool SpawnEnemyAtEdge(FMassEntityManager& Manager, int32 Edge, double Along, ELeakEnemy Kind = ELeakEnemy::Slug);
+	bool UpdateSpawnView(const APlayerController& Controller, ALeakArenaPawn& Pawn);
 	void UpdateInputMode();
 #if !UE_BUILD_SHIPPING
-	void SpawnDeveloperBatch(const APlayerController& Controller);
+	void SpawnDeveloperBatch();
 	bool bDeveloperPanelOpen = false;
 	int32 PendingDeveloperSpawns = 0;
 #endif
@@ -214,7 +217,10 @@ private:
 	int32 NextMinute = 60;
 	int32 ReadyLevelsWithoutChest = 0;
 	TArray<FVector> Chests;
-	FVector EdgeOffsets[4] = {FVector(800,0,0), FVector(0,1050,0), FVector(-800,0,0), FVector(0,-1050,0)};
+	bool bHasSpawnView = false;
+	FPlane SpawnPlanes[4];
+	FVector SpawnCorners[4];
+	TArray<double> EnemyVisualRadii;
 	bool bSupplyExhausted = false;
 	TArray<FLeakExperienceDrop> ExperienceDrops;
 	TArray<FLeakFireShot> Shots;

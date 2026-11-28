@@ -6,11 +6,13 @@
 
 class ALeakArenaMode;
 class UBorder;
+class UImage;
 class ULeakCombatComponent;
 class UOverlay;
 class UProgressBar;
 class UTextBlock;
 class UVerticalBox;
+struct FLeakLoadout;
 
 UCLASS()
 class ULeakSpawnButton : public UButton
@@ -45,6 +47,7 @@ private:
 	UFUNCTION() void Third();
 	UFUNCTION() void SwitchMap();
 	void Select(int32 Index);
+	void FillInventory(UVerticalBox* Box, const FLeakLoadout& Loadout);
 
 #if !UE_BUILD_SHIPPING
 	void BuildDeveloperPanel(UOverlay* Root);
@@ -58,14 +61,24 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> MapButtonLabel;
 
 	UPROPERTY() TObjectPtr<UProgressBar> PlayerHealthBar;
+	UPROPERTY() TObjectPtr<UProgressBar> PlayerExperienceBar;
 	UPROPERTY() TObjectPtr<UBorder> HudStrip;
-	UPROPERTY() TObjectPtr<UTextBlock> Status;
+	UPROPERTY() TObjectPtr<UTextBlock> WaveStatus;
+	UPROPERTY() TObjectPtr<UTextBlock> Clock;
+	UPROPERTY() TObjectPtr<UTextBlock> HealthValue;
+	UPROPERTY() TObjectPtr<UTextBlock> LevelLabel;
+	UPROPERTY() TObjectPtr<UTextBlock> ExperienceValue;
+	UPROPERTY() TObjectPtr<UTextBlock> SkillStatus;
+	UPROPERTY() TObjectPtr<UImage> SkillIcon;
+	UPROPERTY() TObjectPtr<UBorder> InventoryPanel;
+	UPROPERTY() TObjectPtr<UVerticalBox> HudInventory;
+	UPROPERTY() TObjectPtr<UVerticalBox> ResultInventory;
 	UPROPERTY() TObjectPtr<UBorder> Panel;
 	UPROPERTY() TObjectPtr<UTextBlock> Heading;
 	UPROPERTY() TArray<TObjectPtr<UButton>> Buttons;
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> Captions;
-	FString LastStatus;
-	FString LoadoutSummary;
+	UPROPERTY() TArray<TObjectPtr<UTextBlock>> ChoiceDetails;
+	UPROPERTY() TArray<TObjectPtr<UImage>> ChoiceIcons;
 	int32 LastState = INDEX_NONE;
 	int32 LastRewardRevision = INDEX_NONE;
 };
